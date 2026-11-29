@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import GuideView from './GuideView';
+import QuizInsights from './QuizInsights';
 import { summarizeTeamProfile, TeamProfile } from '@/lib/team-profile';
 import type { TeamInsightProfile } from '@/lib/team-insights';
 
@@ -28,7 +29,7 @@ interface InsightsResponse {
   guide: { id: string; slug: string; title: string; content: string; team_profile: TeamProfile | null };
   insight: { profile: TeamInsightProfile; signals_analyzed: number; updated_at: string } | null;
   suggestions: Suggestion[];
-  stats: { questions: number; feedback: number; submissions: number; newSignals: number };
+  stats: { questions: number; feedback: number; submissions: number; quiz?: number; newSignals: number };
   threshold: number;
 }
 
@@ -275,7 +276,7 @@ export default function TeamInsightsClient({ guideId }: { guideId: string }) {
       {/* ─── Progress towards next analysis ─────────────────────────────── */}
       {stats.newSignals > 0 && stats.newSignals < threshold && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm text-blue-800">
-          {stats.newSignals}/{threshold} new questions or feedback since the last analysis.
+          {stats.newSignals}/{threshold} new questions, feedback or quiz answers since the last analysis.
           The next analysis runs automatically once {threshold} have come in.
         </div>
       )}
@@ -285,7 +286,7 @@ export default function TeamInsightsClient({ guideId }: { guideId: string }) {
           <div className="text-4xl mb-2">⏳</div>
           <h2 className="text-lg font-semibold text-gray-900">Not enough team activity yet</h2>
           <p className="text-gray-600 text-sm mt-1 max-w-md mx-auto">
-            Share the guide with your team. Once they send {threshold} questions or feedback, you&apos;ll see their
+            Share the guide with your team. Once they send {threshold} questions, feedback or quiz answers, you&apos;ll see their
             comprehension profile and AI suggestions to improve the SOP here.
           </p>
           <div className="max-w-xs mx-auto mt-4">
@@ -307,7 +308,7 @@ export default function TeamInsightsClient({ guideId }: { guideId: string }) {
                 return <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${s.className}`}><span aria-hidden>{s.icon}</span>{s.label}</span>;
               })()}
             />
-            <StatTile label="Questions" value={stats.questions} sub={`${stats.feedback} feedback · ${stats.submissions} submissions`} />
+            <StatTile label="Questions" value={stats.questions} sub={`${stats.feedback} feedback · ${stats.submissions} submissions${stats.quiz ? ` · ${stats.quiz} quiz answers` : ''}`} />
             <StatTile label="Team members" value={profile.member_patterns.length} sub={`${insight!.signals_analyzed} signals analyzed`} />
             <StatTile
               label="Already answered in SOP"
@@ -404,6 +405,8 @@ export default function TeamInsightsClient({ guideId }: { guideId: string }) {
           )}
         </>
       )}
+
+      <QuizInsights guideId={guide.id} guideSlug={guide.slug} />
 
       {/* ─── Suggestions (PR-style review) ──────────────────────────────── */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100">

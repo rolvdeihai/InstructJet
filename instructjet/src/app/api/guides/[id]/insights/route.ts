@@ -32,6 +32,7 @@ export async function GET(
     questions: signals?.filter(s => s.kind === 'question').length || 0,
     feedback: signals?.filter(s => s.kind === 'feedback').length || 0,
     submissions: signals?.filter(s => s.kind === 'submission').length || 0,
+    quiz: signals?.filter(s => s.kind === 'quiz').length || 0,
     newSignals: signals?.filter(s => !s.analyzed_at).length || 0,
   };
 

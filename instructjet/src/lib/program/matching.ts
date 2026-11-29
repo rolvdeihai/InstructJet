@@ -20,6 +20,8 @@ export interface CatalogItem {
   provider: string | null;
   is_free: boolean;
   certification: string | null;
+  registration_deadline?: string | null;
+  quality_score?: number | null;
   source: string;
   is_active: boolean;
   created_at: string;
@@ -55,6 +57,7 @@ function lower(s: string | null | undefined) {
 export function scoreItem(item: CatalogItem, p: ProgramProfile, keywords: Set<string>, today = new Date()): number {
   // Past events are never relevant
   if (item.event_date && new Date(`${item.event_date}T23:59:59Z`) < today) return -Infinity;
+  if (item.registration_deadline && new Date(`${item.registration_deadline}T23:59:59Z`) < today) return -Infinity;
 
   let score = 0;
 
@@ -97,6 +100,8 @@ export function scoreItem(item: CatalogItem, p: ProgramProfile, keywords: Set<st
     if (days <= 21) score += 1;
   }
   if (item.source === 'manual') score += 0.5;
+  // Verified, detailed items (scraper quality 4-5) beat thin ones (3)
+  if (item.quality_score) score += (item.quality_score - 3) * 0.5;
 
   return score;
 }

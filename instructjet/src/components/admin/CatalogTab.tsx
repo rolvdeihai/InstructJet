@@ -20,6 +20,11 @@ interface Item {
   provider: string | null;
   is_free: boolean;
   certification: string | null;
+  registration_deadline?: string | null;
+  source_url?: string | null;
+  quality_score?: number | null;
+  verified_at?: string | null;
+  verification_notes?: string | null;
   source?: string;
   is_active: boolean;
   last_seen_at?: string;
@@ -152,6 +157,12 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
                   </a>
                   {i.description && <p className="mt-0.5 line-clamp-2 text-xs text-gray-500">{i.description}</p>}
                   {i.tags?.length > 0 && <p className="mt-1 text-xs text-gray-400">{i.tags.join(' · ')}</p>}
+                  {i.verification_notes && <p className="mt-1 text-xs text-gray-400" title={i.verified_at ? `Checked ${fmtDate(i.verified_at)}` : undefined}>✓ {i.verification_notes}</p>}
+                  {i.source_url && (
+                    <a href={safeHref(i.source_url)} target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-xs text-gray-400 underline hover:text-gray-600">
+                      found on {i.source_url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)}
+                    </a>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-gray-700">
                   {typeLabel(i.type)}
@@ -160,10 +171,12 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
                 <td className="px-4 py-3 text-gray-700">{categoryLabel(i.category)}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-gray-600">
                   {i.event_date ? fmtDate(i.event_date) : '—'}
+                  {i.registration_deadline && <div className="text-xs text-amber-600">apply by {fmtDate(i.registration_deadline)}</div>}
                   <div className="text-xs text-gray-400">{i.is_online ? 'Online' : i.location || ''}</div>
                 </td>
                 <td className="px-4 py-3">
                   <Badge tone={i.source === 'manual' ? 'blue' : 'gray'}>{i.source}</Badge>
+                  {i.quality_score != null && <div className="mt-1"><Badge tone={i.quality_score >= 4 ? 'green' : 'gray'}>quality {i.quality_score}/5</Badge></div>}
                   {!i.is_active && <div className="mt-1"><Badge tone="red">inactive</Badge></div>}
                 </td>
                 <td className="px-4 py-3">
@@ -205,7 +218,7 @@ function ItemModal({ item, toast, onClose, onSaved }: { item: Item; toast: Toast
   const save = async () => {
     setSaving(true);
     try {
-      const { id, source: _s, last_seen_at: _l, created_at: _c, ...rest } = f;
+      const { id, source: _s, last_seen_at: _l, created_at: _c, source_url: _su, quality_score: _q, verified_at: _v, verification_notes: _n, ...rest } = f;
       await api('/api/admin/catalog', { method: id ? 'PATCH' : 'POST', json: { ...(id ? { id } : {}), ...rest, tags } });
       toast('success', id ? 'Item updated' : 'Item added');
       onSaved();

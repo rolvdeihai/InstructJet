@@ -19,6 +19,7 @@ export interface MemberPattern {
   questions: number;
   feedback: number;
   submissions?: number;
+  quiz_answers?: number;
   covered_in_sop: number;
   reliance: 'normal' | 'high';
   note: string;
@@ -52,7 +53,7 @@ interface GuideRow {
 export async function recordTeamSignal(params: {
   guideId: string;
   sessionId?: string | null;
-  kind: 'question' | 'feedback' | 'submission';
+  kind: 'question' | 'feedback' | 'submission' | 'quiz';
   content: string;
   answerExcerpt?: string | null;
 }) {
@@ -68,7 +69,7 @@ export async function recordTeamSignal(params: {
 
 // ─── Analysis ────────────────────────────────────────────────────────────────
 const ANALYSIS_SYSTEM_PROMPT = `You are an operations analyst who reviews how a team uses an SOP (standard operating procedure).
-You receive the SOP, an optional team profile, the team's conversations with the SOP's AI assistant (each question with the AI's answer), feedback they sent, the AI evaluation of work they submitted, and the suggestions that already exist.
+You receive the SOP, an optional team profile, the team's conversations with the SOP's AI assistant (each question with the AI's answer), feedback they sent, the AI evaluation of work they submitted, their answers to an understanding check (members explain a concept in their own words, with the AI's verdict), and the suggestions that already exist.
 
 Your job:
 1. Build a comprehension / communication profile of the team.
@@ -78,6 +79,7 @@ Use judgement — do NOT turn every question into a suggestion:
 - First classify every question: "covered_in_sop" (the SOP already answers it clearly), "unclear_in_sop" (the SOP covers it but the wording, order or format is confusing), "missing_from_sop" (a real gap), or "off_topic" (unrelated, small talk, testing the bot).
 - Compare each AI answer with the SOP. If the AI had to answer with facts, steps, values or rules that are NOT in the SOP, that is strong evidence of "missing_from_sop" — the SOP should contain what the AI had to make up or look elsewhere for.
 - Submissions: a low score or repeated mistake in the evaluation shows where workers misunderstood or the SOP failed them. Several members making the same mistake points to an unclear or missing step; one careless submission does not.
+- Understanding check ("quiz") answers: the member explained a concept in their own words. A "misunderstood" or "partial" verdict on the same concept from 2+ members means the SOP communicates that part badly — strong evidence for an "unclear_in_sop" suggestion. Count quiz answers toward knowledge_gaps (misunderstood concepts) and strengths (concepts most members explained well), not toward question_breakdown.
 - "covered_in_sop" questions are NOT a reason to change the SOP. Many people ask the AI instead of reading. If one member repeatedly asks things the SOP already answers, flag that member with reliance "high" in member_patterns and do not create suggestions from those questions.
 - A suggestion needs real evidence: the same confusion from 2+ different members, OR a single gap that is clearly important (safety, compliance, money, blocking the task), OR explicit feedback that points to a real problem.
 - Ignore one-off curiosity, personal preferences of a single person, jokes, spam and questions about things outside the SOP's scope. Record what you ignored in "ignored" with a short reason.
@@ -101,7 +103,7 @@ Return ONLY a JSON object with this exact shape:
   "reinforced_suggestion_ids": [ "<id of an existing pending suggestion>" ]
 }`;
 
-async function callDeepSeekJson(system: string, user: string): Promise<any> {
+export async function callDeepSeekJson(system: string, user: string, maxTokens = 3000): Promise<any> {
   const response = await fetch(DEEPSEEK_API_URL, {
     method: 'POST',
     headers: {
@@ -115,7 +117,7 @@ async function callDeepSeekJson(system: string, user: string): Promise<any> {
         { role: 'user', content: user },
       ],
       temperature: 0.2,
-      max_tokens: 3000,
+      max_tokens: maxTokens,
       response_format: { type: 'json_object' },
     }),
     signal: AbortSignal.timeout(55_000),
@@ -188,13 +190,13 @@ export async function analyzeGuideIfDue(guide: GuideRow): Promise<boolean> {
       return labels[key];
     };
 
-    const counts: Record<string, { questions: number; feedback: number; submissions: number }> = {};
+    const counts: Record<string, { questions: number; feedback: number; submissions: number; quiz: number }> = {};
     const signalLines = recent.map((s, i) => {
       const member = labelFor(s.session_id);
-      counts[member] ||= { questions: 0, feedback: 0, submissions: 0 };
-      counts[member][s.kind === 'feedback' ? 'feedback' : s.kind === 'submission' ? 'submissions' : 'questions']++;
+      counts[member] ||= { questions: 0, feedback: 0, submissions: 0, quiz: 0 };
+      counts[member][s.kind === 'feedback' ? 'feedback' : s.kind === 'submission' ? 'submissions' : s.kind === 'quiz' ? 'quiz' : 'questions']++;
       const isNew = claimedIds.includes(s.id) ? ' [NEW]' : '';
-      const answerLabel = s.kind === 'submission' ? 'AI evaluation' : 'AI answered';
+      const answerLabel = s.kind === 'submission' || s.kind === 'quiz' ? 'AI evaluation' : 'AI answered';
       const answer = s.answer_excerpt ? `\n   ${answerLabel}: ${s.answer_excerpt.replace(/\s+/g, ' ').slice(0, 500)}` : '';
       return `${i + 1}. (${member}, ${s.kind})${isNew} ${s.content.replace(/\s+/g, ' ')}${answer}`;
     });
@@ -248,6 +250,7 @@ ${existingLines.length ? existingLines.join('\n') : '(none)'}`;
           questions: c.questions,
           feedback: c.feedback,
           submissions: c.submissions,
+          quiz_answers: c.quiz,
           covered_in_sop: Math.min(c.questions, num(ai?.covered_in_sop)),
           reliance: ai?.reliance === 'high' ? 'high' : 'normal',
           note: text(ai?.note, 300),

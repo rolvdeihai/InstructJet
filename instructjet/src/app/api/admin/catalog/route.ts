@@ -42,6 +42,10 @@ function clean(body: any, partial: boolean) {
   str('platform', 40);
   str('provider', 120);
   str('certification', 160);
+  if (body.registration_deadline !== undefined) {
+    out.registration_deadline =
+      body.registration_deadline && /^\d{4}-\d{2}-\d{2}$/.test(body.registration_deadline) ? body.registration_deadline : null;
+  }
   if (body.event_date !== undefined) {
     out.event_date = body.event_date && /^\d{4}-\d{2}-\d{2}$/.test(body.event_date) ? body.event_date : null;
   }

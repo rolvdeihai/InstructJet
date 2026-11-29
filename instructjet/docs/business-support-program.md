@@ -64,10 +64,31 @@
 - **Matching** (`src/lib/program/matching.ts`): business category, the opportunity types
   they asked for, funding interest, city/country and event format, keyword overlap with
   their profile text, and how soon the event is. Items scoring 0 or below are never sent.
-- **Weekly scrape** (`src/lib/program/scrape.ts`): queries tailored to the most common
-  categories and locations among active participants, plus extra queries from settings.
-  Past events and scraped items not seen for `scraped_ttl_days` are deactivated.
-  Items you deactivate stay deactivated even if they are found again.
+- **Weekly scrape** (`src/lib/program/scrape.ts`, needs migration
+  `20261130000000_catalog_verification.sql` **before** deploying):
+  1. *Search*: queries tailored to the most common categories and locations among active
+     participants (plus extra queries from settings), pointed at sites where one URL is one
+     real opportunity: Eventbrite / Luma / Meetup / AllEvents for events, F6S / Gust for
+     investor programs, HubSpot Academy / Google Skillshop / Microsoft Learn / Great Learning /
+     Simplilearn SkillUp etc. for free-certificate courses. Generic event queries ask for
+     online events; in-person events only come from the participants' own cities.
+  2. *Verify*: every page is fetched. Dead links and redirects to the homepage are dropped;
+     schema.org Event/Course data gives the real date, status, location and price; register /
+     apply / join links on the page are collected; listing pages are expanded into their
+     individual events. Telegram, Discord and WhatsApp invites are checked live with the platform.
+  3. *Curate*: DeepSeek sees those verified facts, picks the registration link from links that
+     exist on the page, rates who it is for and scores quality 1–5.
+  4. *Validate*: code re-checks the LLM. The link must be one we saw, events need a date after
+     today (structured data wins over the LLM), cancelled / ended / sold-out / past-deadline
+     items, anything not aimed at business owners, and quality < 3 are dropped.
+  5. *Store*: `url` is the registration/join link, `source_url` the page it was found on, plus
+     `quality_score`, `registration_deadline`, `verified_at`, `verification_notes` (shown in
+     Admin → Catalog). Every run also re-checks up to 15 active items not checked in 6 days and
+     deactivates scraped ones whose link died or whose event ended (manual items only get a note).
+  `last_scrape_result.rejected` counts why candidates were dropped. Past events, passed
+  deadlines and scraped items not seen for `scraped_ttl_days` are deactivated. Items you
+  deactivate stay deactivated even if they are found again. Matching ranks quality 4–5 items
+  above quality 3 ones.
 
 - **Premium expiry for manual grants**: every daily run downgrades users who have
   `plan_tier = 'premium'`, no `subscription_id` and a `current_period_end` in the past

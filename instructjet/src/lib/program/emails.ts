@@ -66,6 +66,8 @@ const COPY = {
     subjectDiscord: 'Join the InstructJet community on Discord',
     online: 'Online',
     free: 'Free',
+    applyBy: (d: string) => `Apply by ${d}`,
+    register: 'Register / join',
   },
   id: {
     hi: (n: string) => `Halo ${n},`,
@@ -89,6 +91,8 @@ const COPY = {
     subjectDiscord: 'Gabung komunitas InstructJet di Discord',
     online: 'Online',
     free: 'Gratis',
+    applyBy: (d: string) => `Daftar sebelum ${d}`,
+    register: 'Daftar / gabung',
   },
 };
 
@@ -162,14 +166,16 @@ export function buildParticipantEmail(
   if (picks.length) {
     const rows = picks
       .map((i) => {
+        const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
         const meta = [
           TYPE_LABEL[i.type] || i.type,
-          i.event_date ? new Date(`${i.event_date}T00:00:00Z`).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null,
+          i.event_date ? fmt(i.event_date) : null,
+          i.registration_deadline ? t.applyBy(fmt(i.registration_deadline)) : null,
           i.is_online ? t.online : i.location,
           i.certification,
           i.is_free ? t.free : null,
         ].filter(Boolean);
-        return `<div style="padding:14px 0;border-bottom:1px solid #f1f5f9"><a href="${esc(i.url)}" style="font-weight:600;color:#d02752;text-decoration:none;font-size:15px">${esc(i.title)}</a><div style="font-size:12px;color:#64748b;margin:4px 0">${esc(meta.join(' · '))}</div>${i.description ? `<div style="font-size:14px;color:#334155;line-height:1.5">${esc(i.description)}</div>` : ''}</div>`;
+        return `<div style="padding:14px 0;border-bottom:1px solid #f1f5f9"><a href="${esc(i.url)}" style="font-weight:600;color:#d02752;text-decoration:none;font-size:15px">${esc(i.title)}</a><div style="font-size:12px;color:#64748b;margin:4px 0">${esc(meta.join(' · '))}</div>${i.description ? `<div style="font-size:14px;color:#334155;line-height:1.5">${esc(i.description)}</div>` : ''}<div style="margin-top:6px"><a href="${esc(i.url)}" style="font-size:13px;font-weight:600;color:#0f172a">${esc(t.register)} →</a></div></div>`;
       })
       .join('');
     blocks.push(section(t.digestTitle, `<p style="margin:0 0 4px;color:#475569">${esc(t.digestBody)}</p>${rows}`));

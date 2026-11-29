@@ -6,6 +6,7 @@ import Footer from '@/components/Footer';
 import WorkerChat from '@/components/WorkerChat';
 import PasswordGate from '@/components/PasswordGate';
 import { ViewTracker } from '@/components/ViewTracker';
+import GuideQuiz from '@/components/GuideQuiz';
 
 // Server‑side data fetching via internal API
 async function getGuide(slug: string) {
@@ -45,10 +46,12 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
           {isPrivate ? (
             <PasswordGate guideId={guide.id} guideSlug={guide.slug}>
               <GuideView content={guide.content} />
+              <GuideQuiz guideId={guide.id} />
             </PasswordGate>
           ) : (
             <div className="prose max-w-none">
               <GuideView content={guide.content} />
+              <GuideQuiz guideId={guide.id} />
             </div>
           )}
         </div>
