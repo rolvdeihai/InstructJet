@@ -12,6 +12,7 @@ import { franc } from 'franc-min';
 import TeamProfileQuestionnaire from './TeamProfileQuestionnaire';
 import { TeamProfile, summarizeTeamProfile } from '@/lib/team-profile';
 import { ReminderDraft, ReminderDraftFields, EMPTY_REMINDER_DRAFT, saveReminderDraft } from './GuideReminders';
+import { OwnerQuestion, QuizQuestionsEditor, cleanQuestions, QUIZ_GENERATE_COST, QUIZ_GRADE_COST } from './GuideQuiz';
 
 // ─── Tutorial Component ──────────────────────────────────────────────────────
 const GuideTutorial = ({ compact = false }: { compact?: boolean }) => (
@@ -25,7 +26,7 @@ const GuideTutorial = ({ compact = false }: { compact?: boolean }) => (
       <li>Enable <strong>Web Search</strong> for current facts.</li>
       <li>For free users: you'll get a section‑by‑section generation.</li>
       <li>Premium users: receive a complete guide in one go.</li>
-      <li>Edit the preview, add a title, and publish.</li>
+      <li>Edit the preview, add a title, then click <strong>Next</strong> to set up an understanding check and publish.</li>
       <li>Attach files for AI analysis to enrich your guide.</li>
       <li>Tips: For tasks that can't be checked with OCR, simply create the guide to instruct the workers to document their work in detail so we can check their report instead. 😁</li>
     </ul>
@@ -41,7 +42,7 @@ const GuideControls = memo(function GuideControls({
   setTitle,
   saving,
   guideContent,
-  publishGuide,
+  onNext,
   createNewSession,
   showGuideTutorial,
   setShowGuideTutorial,
@@ -63,7 +64,7 @@ const GuideControls = memo(function GuideControls({
   setTitle: (t: string) => void;
   saving: boolean;
   guideContent: string;
-  publishGuide: () => void;
+  onNext: () => void;
   createNewSession: () => void;
   showGuideTutorial: boolean;
   setShowGuideTutorial: (v: boolean) => void;
@@ -93,11 +94,11 @@ const GuideControls = memo(function GuideControls({
           className="flex-1 min-w-[120px] px-3 py-2 border rounded-lg text-sm"
         />
         <button
-          onClick={publishGuide}
+          onClick={onNext}
           disabled={saving || !guideContent}
           className="px-4 py-2 bg-primary-600 text-white rounded-lg disabled:opacity-50 text-sm"
         >
-          {saving ? 'Publishing...' : 'Publish'}
+          Next →
         </button>
         <button
           onClick={createNewSession}
@@ -254,6 +255,15 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
   const [reminders, setReminders] = useState<ReminderDraft>(EMPTY_REMINDER_DRAFT);
   const [showReminders, setShowReminders] = useState(false);
 
+  // ─── Step 2: understanding check (drafted before publishing) ────────────
+  const [step, setStep] = useState<'guide' | 'quiz'>('guide');
+  const [quizQuestions, setQuizQuestions] = useState<OwnerQuestion[]>([]);
+  /** Guide content the current questions were drafted from. */
+  const [quizSource, setQuizSource] = useState<string | null>(null);
+  const [quizGenerating, setQuizGenerating] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [includeQuiz, setIncludeQuiz] = useState(true);
+
   // ─── Mobile Tab State ──────────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState<'chat' | 'guide'>('chat');
 
@@ -314,6 +324,11 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
     setIsPublic(true);
     setPrivatePassword('');
     setReminders(EMPTY_REMINDER_DRAFT);
+    setStep('guide');
+    setQuizQuestions([]);
+    setQuizSource(null);
+    setQuizError(null);
+    setIncludeQuiz(true);
     setActiveTab('chat');
     await resetChat();
   }, [resetChat]);
@@ -341,23 +356,51 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
     return langMap[lang] || 'en';
   };
 
+  // ─── Validation (before step 2 and before publishing) ──────────────────
+  const validateGuide = useCallback((): string | null => {
+    if (!guideContent) return 'No guide content to publish';
+    if (!title.trim()) return 'Please enter a title for the guide';
+    if (!isPublic && !privatePassword.trim()) return 'Please set a password for your private guide.';
+    if (!isPublic && privatePassword.length < 4) return 'Password must be at least 4 characters.';
+    return null;
+  }, [guideContent, title, isPublic, privatePassword]);
+
+  // ─── Step 2: draft the understanding check ──────────────────────────────
+  const generateQuiz = useCallback(async () => {
+    setQuizGenerating(true);
+    setQuizError(null);
+    try {
+      const res = await fetchWithCreds('/api/quiz/generate', {
+        method: 'POST',
+        body: JSON.stringify({ title, content: guideContent, teamProfile }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not generate questions');
+      setQuizQuestions(data.questions || []);
+      setQuizSource(guideContent);
+    } catch (err: any) {
+      setQuizError(err.message || 'Could not generate questions');
+    } finally {
+      setQuizGenerating(false);
+    }
+  }, [fetchWithCreds, title, guideContent, teamProfile]);
+
+  const goToQuizStep = useCallback(() => {
+    const problem = validateGuide();
+    if (problem) {
+      alert(problem);
+      return;
+    }
+    setStep('quiz');
+    // Draft once automatically; if the guide changes later the owner can regenerate.
+    if (quizSource === null && !quizGenerating && includeQuiz) generateQuiz();
+  }, [validateGuide, quizSource, quizGenerating, includeQuiz, generateQuiz]);
+
   // ─── Publish Guide ────────────────────────────────────────────────────────
   const publishGuide = useCallback(async () => {
-    if (!guideContent) {
-      alert('No guide content to publish');
-      return;
-    }
-    if (!title.trim()) {
-      alert('Please enter a title for the guide');
-      return;
-    }
-
-    if (!isPublic && !privatePassword.trim()) {
-      alert('Please set a password for your private guide.');
-      return;
-    }
-    if (!isPublic && privatePassword.length < 4) {
-      alert('Password must be at least 4 characters.');
+    const problem = validateGuide();
+    if (problem) {
+      alert(problem);
       return;
     }
 
@@ -425,6 +468,17 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
       if (reminderError) {
         alert(`Guide published, but reminders could not be set up: ${reminderError}. You can add workers from the Edit page.`);
       }
+      const questions = cleanQuestions(quizQuestions);
+      if (includeQuiz && questions.length) {
+        const quizRes = await fetchWithCreds(`/api/guides/${data.id}/quiz`, {
+          method: 'PUT',
+          body: JSON.stringify({ questions, status: 'published' }),
+        });
+        if (!quizRes.ok) {
+          const quizErr = await quizRes.json().catch(() => ({}));
+          alert(`Guide published, but the understanding check could not be saved: ${quizErr.error || quizRes.status}. You can set it up from the Edit page.`);
+        }
+      }
       window.location.href = `/guides/${data.slug}`;
     } catch (err: any) {
       console.error('Publish error:', err);
@@ -432,7 +486,7 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
     } finally {
       setSaving(false);
     }
-  }, [guideContent, title, isPublic, privatePassword, userPlan, fetchWithCreds, tokenBudget, userId, teamProfile, reminders]);
+  }, [guideContent, title, isPublic, privatePassword, userPlan, fetchWithCreds, tokenBudget, userId, teamProfile, reminders, validateGuide, quizQuestions, includeQuiz]);
 
   const openQuestionnaire = useCallback(() => setShowQuestionnaire(true), []);
   const toggleReminders = useCallback(() => {
@@ -469,6 +523,70 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
         </div>
       )}
     </>
+  );
+
+  const quizReady = cleanQuestions(quizQuestions).length > 0;
+  const quizStep = (
+    <div className="flex-1 overflow-y-auto bg-gray-50">
+      <div className="max-w-3xl mx-auto p-4 md:p-8">
+        <button onClick={() => setStep('guide')} className="text-sm text-gray-600 hover:text-gray-900 mb-4">
+          ← Back to the guide
+        </button>
+        <div className="bg-white border border-gray-200 rounded-xl p-5 md:p-6">
+          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Step 2 of 2 · {title}</div>
+          <h2 className="text-xl font-semibold text-gray-900">🧠 Understanding check</h2>
+          <p className="text-sm text-gray-600 mt-1">
+            Your team answers these below the guide, explaining each idea in their own words. The AI checks their understanding and shows you which parts of the guide are unclear.
+          </p>
+          <p className="text-xs text-gray-500 mt-1">
+            Drafting costs {QUIZ_GENERATE_COST.toLocaleString()} tokens. Each check a team member submits costs {QUIZ_GRADE_COST.toLocaleString()} tokens from your balance and this guide&apos;s worker budget.
+          </p>
+
+          <label className="flex items-center gap-2 mt-4 text-sm font-medium text-gray-800">
+            <input type="checkbox" checked={includeQuiz} onChange={(e) => setIncludeQuiz(e.target.checked)} className="h-4 w-4" />
+            Add an understanding check to this guide
+          </label>
+
+          {includeQuiz && (
+            <div className="mt-4">
+              {quizGenerating ? (
+                <p className="text-sm text-gray-500 animate-pulse py-6">Drafting questions from your guide…</p>
+              ) : (
+                <>
+                  {quizError && <div className="mb-4 p-3 rounded-lg bg-red-50 text-sm text-red-800">{quizError}</div>}
+                  {quizSource !== null && quizSource !== guideContent && (
+                    <div className="mb-4 p-3 rounded-lg bg-amber-50 text-sm text-amber-900">
+                      The guide changed after these questions were drafted. Review them, or regenerate.
+                    </div>
+                  )}
+                  <QuizQuestionsEditor questions={quizQuestions} onChange={setQuizQuestions} />
+                  <button
+                    onClick={generateQuiz}
+                    disabled={quizGenerating}
+                    className="mt-4 ml-2 px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    {quizSource === null ? 'Draft questions with AI' : '↻ Regenerate'} ({QUIZ_GENERATE_COST.toLocaleString()} tokens)
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-3 mt-6 pt-4 border-t border-gray-100">
+            {includeQuiz && !quizReady && !quizGenerating && (
+              <span className="text-xs text-gray-500">Add a question, or untick the check to publish without it.</span>
+            )}
+            <button
+              onClick={publishGuide}
+              disabled={saving || quizGenerating || (includeQuiz && !quizReady)}
+              className="px-5 py-2.5 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
+            >
+              {saving ? 'Publishing...' : 'Publish'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 
   // ─── Render ──────────────────────────────────────────────────────────────
@@ -512,6 +630,10 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
         className="hidden"
       />
 
+      {step === 'quiz' && quizStep}
+
+      {/* Step 1 stays mounted while on step 2 so the editor keeps its state. */}
+      <div className={step === 'quiz' ? 'hidden' : 'contents'}>
       {/* ─── Desktop: two columns ─────────────────────────────────────────── */}
       <div className="hidden md:flex flex-row w-full h-full overflow-hidden">
         {/* Left: Chat */}
@@ -526,7 +648,7 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
             setTitle={setTitle}
             saving={saving}
             guideContent={guideContent}
-            publishGuide={publishGuide}
+            onNext={goToQuizStep}
             createNewSession={createNewSession}
             showGuideTutorial={showGuideTutorial}
             setShowGuideTutorial={setShowGuideTutorial}
@@ -567,7 +689,7 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
                 setTitle={setTitle}
                 saving={saving}
                 guideContent={guideContent}
-                publishGuide={publishGuide}
+                onNext={goToQuizStep}
                 createNewSession={createNewSession}
                 showGuideTutorial={showGuideTutorial}
                 setShowGuideTutorial={setShowGuideTutorial}
@@ -621,6 +743,7 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
             </button>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

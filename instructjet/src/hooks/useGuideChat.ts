@@ -96,35 +96,53 @@ export function useGuideChat({ userId, guideId = null, guideContent, onGuideChan
   }, [sessionId]);
 
   // ─── Web Search ──────────────────────────────────────────────────────────
-  const fetchWebSearchSummary = useCallback(async (query: string): Promise<string | null> => {
+  // The server lets the AI decide what it needs to look up and write its own
+  // queries (it may also decide no search is needed). Returns the results as
+  // context for the chat call plus the queries actually searched.
+  type WebSearchOutcome =
+    | { status: 'ok'; summary: string; queries: string[] }
+    | { status: 'skipped'; reason: string }
+    | { status: 'failed' };
+
+  const fetchWebSearch = useCallback(async (
+    message: string,
+    context: string,
+    guideContent: string
+  ): Promise<WebSearchOutcome> => {
     try {
       const response = await fetch('/api/web-search', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, maxResults: 5 }),
+        body: JSON.stringify({ query: message, context, guideContent, maxResults: 6 }),
       });
 
       if (!response.ok) {
         if (response.status === 402) {
           await addMessage('assistant', '⚠️ Insufficient tokens for web search. Please purchase more tokens.');
-          return null;
+        } else {
+          console.error('Web search API error:', response.status);
         }
-        console.error('Web search API error:', response.status);
-        return null;
+        return { status: 'failed' };
       }
 
       const data = await response.json();
-      if (!data.results || data.results.length === 0) return null;
+      if (data.skipped) return { status: 'skipped', reason: data.reason || '' };
+      if (!data.results || data.results.length === 0) return { status: 'failed' };
 
-      const summary = data.results.map((r: any, idx: number) =>
+      const queries: string[] = Array.isArray(data.queries) ? data.queries : [];
+      const list = data.results.map((r: any, idx: number) =>
         `${idx + 1}. ${r.title}\n   ${r.snippet}\n   Source: ${r.url}`
       ).join('\n\n');
 
-      return `Web search results for "${query}":\n\n${summary}`;
+      return {
+        status: 'ok',
+        queries,
+        summary: `Web search results (searched for: ${queries.map(q => `"${q}"`).join(', ')}). Use them as additional knowledge where relevant and prefer them over memory for current facts:\n\n${list}`,
+      };
     } catch (err) {
       console.error('Web search fetch failed:', err);
-      return null;
+      return { status: 'failed' };
     }
   }, [addMessage]);
 
@@ -341,14 +359,20 @@ ${profilePrompt}`;
     let searchSummary: string | null = null;
     if (webSearchEnabled) {
       setIsSearching(true);
-      // Search for the topic, not the "@guide" command itself.
-      const searchQuery = cleanedMessage.replace(/@guide\b/gi, '').trim() || cleanedMessage;
-      searchSummary = await fetchWebSearchSummary(searchQuery);
+      // The "@guide" command itself is not part of what to research.
+      const searchMessage = cleanedMessage.replace(/@guide\b/gi, '').trim() || cleanedMessage;
+      const recent = history.slice(-6).map(m => `${m.role}: ${m.content}`).join('\n');
+      const outcome = await fetchWebSearch(searchMessage, recent, currentGuide);
       setIsSearching(false);
-      if (searchSummary) {
-        await addMessage('assistant', `🔍 I searched the web for "${cleanedMessage}"...`);
+      if (outcome.status === 'ok') {
+        searchSummary = outcome.summary;
+        await addMessage('assistant', outcome.queries.length
+          ? `🔍 Searched the web for: ${outcome.queries.map(q => `"${q}"`).join(', ')}`
+          : '🔍 Searched the web for extra context.');
+      } else if (outcome.status === 'skipped') {
+        await addMessage('assistant', `🔍 No web search needed for this one${outcome.reason ? ` — ${outcome.reason.replace(/\.$/, '')}` : ''}.`);
       } else {
-        await addMessage('assistant', `⚠️ Web search failed...`);
+        await addMessage('assistant', '⚠️ Web search failed, answering without it.');
       }
     }
 
@@ -446,7 +470,7 @@ ${profilePrompt}`;
   }, [
     addMessage,
     webSearchEnabled,
-    fetchWebSearchSummary,
+    fetchWebSearch,
     startQueuePolling,
     stopQueuePolling,
     generateGuideSections,

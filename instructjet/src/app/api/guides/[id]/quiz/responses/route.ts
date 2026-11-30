@@ -2,6 +2,9 @@
 //
 // POST – a team member submits answers to the published understanding check;
 //        the AI grades each explanation and the result is returned to them.
+//        Each check costs the guide publisher QUIZ_GRADE_COST tokens, taken from
+//        their balance and (for team members) the guide's worker budget, like
+//        worker chat.
 // GET  – owner: every response plus a per-question breakdown, most
 //        misunderstood concept first.
 
@@ -10,12 +13,14 @@ import { cookies } from 'next/headers';
 import { getUserFromSession } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getOwnedGuide } from '@/lib/guide-owner';
+import { checkSufficientTokens, deductTokens } from '@/lib/token-manager';
 import {
   gradeAnswers,
   recordQuizSignals,
   summarizeResponses,
   MAX_ANSWER_LENGTH,
   MAX_ATTEMPTS_PER_SESSION,
+  QUIZ_GRADE_COST,
   QuizQuestion,
   GradedAnswer,
 } from '@/lib/quiz';
@@ -35,7 +40,7 @@ export async function POST(
   if (!name) return NextResponse.json({ error: 'Please enter your name' }, { status: 400 });
 
   const [{ data: guide }, { data: quiz }] = await Promise.all([
-    supabaseAdmin.from('guides').select('id, user_id, title, content').eq('id', id).single(),
+    supabaseAdmin.from('guides').select('id, user_id, title, content, token_budget_remaining').eq('id', id).single(),
     supabaseAdmin.from('guide_quizzes').select('status, questions').eq('guide_id', id).maybeSingle(),
   ]);
   if (!guide) return NextResponse.json({ error: 'Guide not found' }, { status: 404 });
@@ -65,6 +70,25 @@ export async function POST(
     }
   }
 
+  const cookieStore = await cookies();
+  const viewer = await getUserFromSession(cookieStore.get('instructjet_session')?.value);
+  const isOwner = viewer?.id === guide.user_id;
+
+  // The publisher pays for the AI check.
+  const budgetRemaining = guide.token_budget_remaining || 0;
+  if (!isOwner && budgetRemaining < QUIZ_GRADE_COST) {
+    return NextResponse.json(
+      { error: 'This guide has run out of AI budget. Ask the guide owner to top it up.' },
+      { status: 402 }
+    );
+  }
+  if (!(await checkSufficientTokens(guide.user_id, QUIZ_GRADE_COST))) {
+    return NextResponse.json(
+      { error: isOwner ? 'You do not have enough tokens to run the AI check.' : 'The guide owner has run out of tokens. Ask them to top up.' },
+      { status: 402 }
+    );
+  }
+
   let graded: GradedAnswer[];
   try {
     graded = await gradeAnswers(guide, questions, answers);
@@ -74,9 +98,14 @@ export async function POST(
   }
   const overall = graded.length ? Math.round(graded.reduce((s, g) => s + g.score, 0) / graded.length) : 0;
 
-  const cookieStore = await cookies();
-  const viewer = await getUserFromSession(cookieStore.get('instructjet_session')?.value);
-  const isOwner = viewer?.id === guide.user_id;
+  await deductTokens(guide.user_id, QUIZ_GRADE_COST, 'quiz_grade', { guide_id: id, preview: isOwner });
+  if (!isOwner) {
+    const { error: budgetError } = await supabaseAdmin
+      .from('guides')
+      .update({ token_budget_remaining: Math.max(0, budgetRemaining - QUIZ_GRADE_COST), updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (budgetError) console.error('Failed to update guide budget after quiz grading:', budgetError);
+  }
 
   // The owner can try their own quiz without polluting the team's results.
   if (!isOwner) {

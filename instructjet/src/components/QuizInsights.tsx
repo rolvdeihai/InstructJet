@@ -97,7 +97,7 @@ export default function QuizInsights({ guideId, guideSlug }: { guideId: string; 
             Your team explains each concept in their own words and the AI checks it. Low scores point to parts of the guide that aren&apos;t getting through.
           </p>
         </div>
-        <Link href={`/guides/${guideSlug}`} className="text-sm text-primary-600 hover:underline shrink-0">
+        <Link href={`/guides/${guideSlug}/edit`} className="text-sm text-primary-600 hover:underline shrink-0">
           {quiz ? 'Edit questions →' : 'Create the check →'}
         </Link>
       </div>
@@ -105,9 +105,9 @@ export default function QuizInsights({ guideId, guideSlug }: { guideId: string; 
       {!responses.length ? (
         <div className="p-8 text-center text-sm text-gray-500">
           {!quiz
-            ? 'Open the guide to review the AI-drafted questions and publish them to your team.'
+            ? 'Set up the check from the guide Edit page so your team can answer.'
             : quiz.status === 'draft'
-              ? 'The questions are still a draft. Publish them from the guide page so your team can answer.'
+              ? 'The questions are still a draft. Publish them from the guide Edit page so your team can answer.'
               : 'No answers yet. Team members see the check at the end of the shared guide.'}
         </div>
       ) : (

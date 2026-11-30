@@ -4,14 +4,18 @@
 //         Owner: the full quiz incl. drafts (null until generated).
 // POST  – owner: { action: 'generate' } → AI draft if none exists yet;
 //         { action: 'regenerate' } → replace with a new AI draft (unpublishes).
+//         Each AI draft costs the owner QUIZ_GENERATE_COST tokens.
 // PUT   – owner: { questions?, status? } → save edits / publish / unpublish.
+//         Creates the quiz when none exists yet (questions drafted while
+//         creating the guide are saved this way right after it is published).
 
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getUserFromSession } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getOwnedGuide } from '@/lib/guide-owner';
-import { createDraftQuiz, publicQuestions, sanitizeQuestions } from '@/lib/quiz';
+import { createDraftQuiz, publicQuestions, sanitizeQuestions, QUIZ_GENERATE_COST } from '@/lib/quiz';
+import { checkSufficientTokens, deductTokens } from '@/lib/token-manager';
 
 export const maxDuration = 60;
 
@@ -64,12 +68,24 @@ export async function POST(
   if (body?.action !== 'generate' && body?.action !== 'regenerate') {
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
   }
+  const force = body.action === 'regenerate';
+  if (!force) {
+    const { data: existing } = await supabaseAdmin.from('guide_quizzes').select('*').eq('guide_id', id).maybeSingle();
+    if (existing) return NextResponse.json({ quiz: existing });
+  }
+  if (!(await checkSufficientTokens(owned.user.id, QUIZ_GENERATE_COST))) {
+    return NextResponse.json(
+      { error: `Not enough tokens to draft questions (needs ${QUIZ_GENERATE_COST.toLocaleString()}).` },
+      { status: 402 }
+    );
+  }
   try {
-    const quiz = await createDraftQuiz(owned.guide, { force: body.action === 'regenerate' });
+    const quiz = await createDraftQuiz(owned.guide, { force: true });
+    await deductTokens(owned.user.id, QUIZ_GENERATE_COST, 'quiz_generate', { guide_id: id });
     return NextResponse.json({ quiz });
   } catch (err: any) {
-    console.error('Quiz regeneration failed:', err);
-    return NextResponse.json({ error: 'Could not generate questions. Try again in a moment.' }, { status: 502 });
+    console.error('Quiz generation failed:', err);
+    return NextResponse.json({ error: 'Could not generate questions. Try again in a moment. (No tokens were deducted.)' }, { status: 502 });
   }
 }
 
@@ -83,7 +99,20 @@ export async function PUT(
   const body = await req.json().catch(() => ({}));
 
   const { data: current } = await supabaseAdmin.from('guide_quizzes').select('*').eq('guide_id', id).maybeSingle();
-  if (!current) return NextResponse.json({ error: 'No quiz to update' }, { status: 404 });
+  if (!current) {
+    // First save (from the guide creator): create the quiz with these questions.
+    const questions = sanitizeQuestions(body?.questions);
+    if (!questions.length) return NextResponse.json({ error: 'Add at least one question' }, { status: 400 });
+    const now = new Date().toISOString();
+    const published = body?.status === 'published';
+    const { data, error } = await supabaseAdmin
+      .from('guide_quizzes')
+      .insert({ guide_id: id, status: published ? 'published' : 'draft', questions, generated_at: now, published_at: published ? now : null, updated_at: now })
+      .select('*')
+      .single();
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ quiz: data });
+  }
 
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
   const questions = body?.questions !== undefined ? sanitizeQuestions(body.questions) : (current.questions as any[]);

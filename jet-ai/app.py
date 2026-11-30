@@ -690,11 +690,11 @@ Now write ONLY the "{request.section_type}" section of that guide.
 - Do NOT use placeholders like [topic], [action], or [something].
 - Do NOT add extra text like "Here is the section".
 - Use markdown for formatting (headings, bullet points, etc.).
-- Keep it under 300 words.
+- Keep it under 450 words.
 
 {request.section_type}: [/INST]"""
 
-        generated = await model._generate_completion(prompt, max_tokens=400, temperature=0.4, request_id=request_id)
+        generated = await model._generate_completion(prompt, max_tokens=650, temperature=0.4, request_id=request_id)
         if generated == "CANCELLED":
             return GenerateSectionResponse(content="Cancelled")
         return GenerateSectionResponse(content=generated.strip())

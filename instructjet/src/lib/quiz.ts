@@ -14,6 +14,10 @@ export const MAX_QUESTIONS = 6;
 export const MAX_ANSWER_LENGTH = 2000;
 /** Attempts a single browser session may submit per guide (grading costs an AI call). */
 export const MAX_ATTEMPTS_PER_SESSION = 3;
+/** Tokens charged to the guide publisher for drafting the questions. */
+export const QUIZ_GENERATE_COST = 2000;
+/** Tokens charged to the guide publisher each time a team member's answers are checked. */
+export const QUIZ_GRADE_COST = 1000;
 
 export interface QuizQuestion {
   id: string;

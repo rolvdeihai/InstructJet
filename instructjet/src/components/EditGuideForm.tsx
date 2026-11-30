@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs';
 import Link from 'next/link';
 import { TeamProfile } from '@/lib/team-profile';
 import { GuideRemindersPanel } from './GuideReminders';
+import { GuideQuizManager } from './GuideQuiz';
 
 interface EditGuideFormProps {
   userId: string;
@@ -285,6 +286,11 @@ export default function EditGuideForm({
       {/* Worker reminders – saved immediately, independent of "Save Changes" */}
       <div className="p-4 border border-gray-200 rounded-lg bg-white">
         <GuideRemindersPanel guideId={guideId} />
+      </div>
+
+      {/* Understanding check – saved immediately, independent of "Save Changes" */}
+      <div className="p-4 border border-gray-200 rounded-lg bg-white">
+        <GuideQuizManager guideId={guideId} />
       </div>
 
       <div>

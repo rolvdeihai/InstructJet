@@ -139,33 +139,12 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
           },
         ];
 
-        const response = await fetch(DEEPSEEK_API_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${process.env.DEEPSEEK_KEY}`,
-          },
-          body: JSON.stringify({
-            model: DEEPSEEK_MODEL,
-            messages: deepseekMessages,
-            temperature: 0.2,
-            // Detailed guides (especially in non-English languages) easily exceed
-            // 2000 tokens; 8000 is deepseek-chat's maximum output.
-            max_tokens: 8000,
-            response_format: { type: 'json_object' },
-          }),
-          signal: combinedSignal,
-        });
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error('DeepSeek API error:', response.status, errorText);
-          throw new Error(`DeepSeek API error: ${response.status}`);
-        }
-
-        const data = await response.json();
-        const rawContent: string = data.choices[0]?.message?.content || '';
-        const truncated = data.choices[0]?.finish_reason === 'length';
+        // Long guides continue past one call's output cap (see callDeepSeekLong).
+        const { content: rawContent, truncated } = await callDeepSeekLong(
+          deepseekMessages,
+          { temperature: 0.2, response_format: { type: 'json_object' } },
+          combinedSignal
+        );
         const sectionsJson = parseGuideSections(rawContent);
 
         // Increment daily usage for free users (the DeepSeek call was made either way)
@@ -204,34 +183,16 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
             { role: 'user', content: revisionUserMessage },
           ];
 
-          const response = await fetch(DEEPSEEK_API_URL, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${process.env.DEEPSEEK_KEY}`,
-            },
-            body: JSON.stringify({
-              model: DEEPSEEK_MODEL,
-              messages: deepseekMessages,
-              temperature: 0.3,
-              max_tokens: 8000,
-            }),
-            signal: combinedSignal,
-          });
-
-          if (!response.ok) {
-            const errorText = await response.text();
-            console.error('DeepSeek API error:', response.status, errorText);
-            throw new Error(`DeepSeek API error: ${response.status}`);
-          }
-
-          const data = await response.json();
-          const revised = extractRevisedDocument(data.choices[0]?.message?.content || '');
+          const { content: rawRevision, truncated } = await callDeepSeekLong(
+            deepseekMessages,
+            { temperature: 0.3 },
+            combinedSignal
+          );
+          const revised = extractRevisedDocument(rawRevision);
           if (!revised) {
             errorOccurred = true;
             assistantMessage = 'Sorry, the AI did not return a revised guide. Please try rephrasing your revision.';
           } else {
-            const truncated = data.choices[0]?.finish_reason === 'length';
             assistantMessage = JSON.stringify({
               type: 'revision',
               content: revised,
@@ -403,6 +364,69 @@ function getServerStartingMessage(): string {
 We have started the server. It usually takes 2–3 minutes to become ready.  
 Please wait a moment and then try again.  
 (No tokens were deducted for this attempt.)`;
+}
+
+// deepseek-chat stops at 8K output tokens per call. When a guide or revision
+// hits that cap, the answer is continued with DeepSeek's chat prefix
+// completion (beta endpoint): the partial output is sent back as an assistant
+// prefix and the model picks up exactly where it stopped. This allows guides
+// up to (1 + MAX_CONTINUATIONS) × 8K tokens.
+const DEEPSEEK_BETA_URL = 'https://api.deepseek.com/beta/chat/completions';
+const MAX_OUTPUT_TOKENS = 8000;
+const MAX_CONTINUATIONS = 1;
+
+async function callDeepSeekLong(
+  messages: { role: string; content: string }[],
+  options: { temperature: number; response_format?: { type: string } },
+  signal: AbortSignal
+): Promise<{ content: string; truncated: boolean }> {
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${process.env.DEEPSEEK_KEY}`,
+  };
+  const response = await fetch(DEEPSEEK_API_URL, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ model: DEEPSEEK_MODEL, messages, max_tokens: MAX_OUTPUT_TOKENS, ...options }),
+    signal,
+  });
+  if (!response.ok) {
+    console.error('DeepSeek API error:', response.status, await response.text());
+    throw new Error(`DeepSeek API error: ${response.status}`);
+  }
+  const data = await response.json();
+  let content: string = data.choices[0]?.message?.content || '';
+  let truncated = data.choices[0]?.finish_reason === 'length';
+
+  for (let i = 0; truncated && content && i < MAX_CONTINUATIONS; i++) {
+    try {
+      const more = await fetch(DEEPSEEK_BETA_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: DEEPSEEK_MODEL,
+          // JSON mode is not combined with prefix completion; the prefix
+          // already fixes the output as a JSON object.
+          messages: [...messages, { role: 'assistant', content, prefix: true }],
+          max_tokens: MAX_OUTPUT_TOKENS,
+          temperature: options.temperature,
+        }),
+        signal,
+      });
+      if (!more.ok) {
+        console.error('DeepSeek continuation error:', more.status, await more.text());
+        break;
+      }
+      const moreData = await more.json();
+      content += moreData.choices[0]?.message?.content || '';
+      truncated = moreData.choices[0]?.finish_reason === 'length';
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+      console.error('DeepSeek continuation failed:', err);
+      break;
+    }
+  }
+  return { content, truncated };
 }
 
 const GUIDE_SECTION_KEYS = ['Overview', 'Prerequisites', 'Step-by-Step Instructions', 'Tools & Assets', 'Flow'];
