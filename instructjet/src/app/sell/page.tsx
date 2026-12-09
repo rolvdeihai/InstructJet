@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import ToolsLayout from '@/components/ToolsLayout';
 import Link from 'next/link';
 import { validateGuideContent, validateListingDetails } from '@/lib/validation';
 
@@ -149,7 +150,8 @@ export default function SellPage() {
   return (
     <main className="min-h-screen bg-gray-50">
       <Navbar />
-      <div className="pt-24 pb-12 px-6 max-w-2xl mx-auto">
+      <ToolsLayout>
+      <div className="pt-8 pb-12 px-6 w-full flex-1 max-w-2xl mx-auto">
         <h1 className="text-3xl font-bold text-gray-900 mb-6">Sell a Guide</h1>
         <div className="bg-white rounded-xl shadow-md p-6">
           <p className="text-sm text-gray-600 mb-4">
@@ -245,6 +247,7 @@ export default function SellPage() {
         </div>
       </div>
       <Footer />
+      </ToolsLayout>
     </main>
   );
 }

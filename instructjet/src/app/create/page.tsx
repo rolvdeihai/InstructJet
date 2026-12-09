@@ -5,6 +5,7 @@ import { cookies } from 'next/headers';
 import { getUserFromSession } from '@/lib/auth';
 import CreateGuideClient from '@/components/CreateGuideClient';
 import Navbar from '@/components/Navbar';
+import ToolsLayout from '@/components/ToolsLayout';
 
 export default async function CreatePage() {
   const cookieStore = await cookies();
@@ -15,7 +16,9 @@ export default async function CreatePage() {
   return (
     <>
       <Navbar />
-      <CreateGuideClient userId={user.id} />
+      <ToolsLayout fullHeight>
+        <CreateGuideClient userId={user.id} />
+      </ToolsLayout>
     </>
   );
 }

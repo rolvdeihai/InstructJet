@@ -591,7 +591,7 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
 
   // ─── Render ──────────────────────────────────────────────────────────────
   return (
-    <div className="flex h-screen pt-16">
+    <div className="flex h-full">
       {showQuestionnaire && (
         <TeamProfileQuestionnaire
           initialProfile={teamProfile || lastTeamProfile}

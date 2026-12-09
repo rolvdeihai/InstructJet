@@ -66,20 +66,20 @@ async function getProgramCheckout(): Promise<ProgramCheckout> {
 
 const METADATA: Record<LeadershipLocale, { title: string; description: string; ogTitle: string; ogDescription: string }> = {
   en: {
-    title: 'Leadership Support Program – Business Support for Growing Teams',
+    title: 'Business Support Program – Grow Your Business With People Behind You',
     description:
-      'InstructJet business support: trained job seekers and helpers, networking, investment and bazaar events, crowdfunding help, a mutual promotion community and a basic website, plus leadership courses, SOP redesign, Claude Cowork and InstructJet Premium. Only $10/week.',
-    ogTitle: 'Leadership Support Program – InstructJet',
+      'InstructJet business support: we find volunteers and paid workers for you, send events matched to your business, help you reach investors or crowdfund, and connect you to a mutual promotion community, plus a basic website, clearer SOPs, Claude Cowork and InstructJet Premium. We learn together along the way. Only $10/week.',
+    ogTitle: 'Business Support Program – InstructJet',
     ogDescription:
-      'People to lead, events, investment help, community promotion and a website, plus tailored leadership support, for $10/week.',
+      'Volunteers and paid workers, events, investor help, community promotion and a website for your business, for $10/week.',
   },
   id: {
-    title: 'Leadership Support Program – Dukungan Bisnis untuk UMKM yang Ingin Tumbuh',
+    title: 'Business Support Program – Dukungan Bisnis untuk UMKM yang Ingin Tumbuh',
     description:
-      'Dukungan bisnis InstructJet: pencari kerja terlatih dan helper, acara networking, investasi, dan bazar, bantuan crowdfunding, komunitas saling promosi, dan website dasar, ditambah kursus kepemimpinan, perbaikan SOP, Claude Cowork, dan InstructJet Premium. Hanya Rp150.000.',
-    ogTitle: 'Leadership Support Program – InstructJet',
+      'Dukungan bisnis InstructJet: kami carikan relawan dan pekerja berbayar, acara yang cocok untuk bisnis Anda, bantuan investor dan crowdfunding, komunitas saling promosi, dan website dasar, ditambah SOP yang lebih rapi, Claude Cowork, dan InstructJet Premium. Sambil jalan, kita belajar bareng. Hanya Rp150.000.',
+    ogTitle: 'Business Support Program – InstructJet',
     ogDescription:
-      'Orang untuk dipimpin, acara, bantuan investasi, promosi komunitas, dan website, ditambah dukungan kepemimpinan selama 3 bulan, seharga Rp150.000.',
+      'Relawan dan pekerja berbayar, acara, bantuan investor, promosi komunitas, dan website untuk bisnis Anda selama 3 bulan, seharga Rp150.000.',
   },
 };
 

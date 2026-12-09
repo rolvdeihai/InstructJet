@@ -4,23 +4,27 @@
 
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
-import Link from 'next/link';
+import ToolsLayout from '@/components/ToolsLayout';
+import { supabase } from '@/lib/supabase-client';
 import {
-  PlusCircleIcon,
+  PlusIcon,
   DocumentTextIcon,
   PhotoIcon,
-  Cog6ToothIcon,
   SparklesIcon,
-  CurrencyDollarIcon,
-  GlobeAltIcon,
-  ShoppingCartIcon,
   ChartBarIcon,
-  AcademicCapIcon,
-  ShieldCheckIcon,
+  EyeIcon,
+  GlobeAltIcon,
+  LockClosedIcon,
+  ArrowRightIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  LightBulbIcon,
 } from '@heroicons/react/24/outline';
+import { CheckCircleIcon as CheckCircleSolid } from '@heroicons/react/24/solid';
 import type { GuideInsightSummary } from '@/lib/team-insights';
 
 interface TokenBalance {
@@ -29,45 +33,138 @@ interface TokenBalance {
   month_year: string | null;
 }
 
+type Guide = { id: string; title: string; slug: string; is_public: boolean; created_at: string; views: number | null };
+
+type Status = 'pending' | 'approved' | 'rejected';
+type Submission = {
+  id: string;
+  file_type: string;
+  ai_score: { score?: number } | null;
+  approval_status: Status;
+  created_at: string;
+  worker_name: string | null;
+  worker_email: string | null;
+  guide_id: string;
+};
+
+const STATUS_STYLES: Record<Status, string> = {
+  pending: 'bg-amber-50 text-amber-700',
+  approved: 'bg-emerald-50 text-emerald-700',
+  rejected: 'bg-red-50 text-red-700',
+};
+
+function timeAgo(date: string) {
+  const s = Math.max(0, (Date.now() - new Date(date).getTime()) / 1000);
+  if (s < 60) return 'just now';
+  const units: [number, string][] = [
+    [60 * 60 * 24 * 365, 'y'],
+    [60 * 60 * 24 * 30, 'mo'],
+    [60 * 60 * 24 * 7, 'w'],
+    [60 * 60 * 24, 'd'],
+    [60 * 60, 'h'],
+    [60, 'm'],
+  ];
+  for (const [secs, label] of units) if (s >= secs) return `${Math.floor(s / secs)}${label} ago`;
+  return 'just now';
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/* ─── Building blocks ──────────────────────────────────────────── */
+function Panel({ title, icon: Icon, href, linkLabel = 'View all', children }: {
+  title: string;
+  icon: typeof DocumentTextIcon;
+  href?: string;
+  linkLabel?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex flex-col rounded-2xl border border-gray-200 bg-white">
+      <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+        <h2 className="flex items-center gap-2 font-semibold text-gray-900">
+          <Icon className="h-5 w-5 text-gray-400" />
+          {title}
+        </h2>
+        {href && (
+          <Link href={href} className="flex items-center gap-1 text-sm font-medium text-primary-600 hover:text-primary-700">
+            {linkLabel} <ArrowRightIcon className="h-3.5 w-3.5" />
+          </Link>
+        )}
+      </div>
+      <div className="flex-1">{children}</div>
+    </section>
+  );
+}
+
+function PanelEmpty({ text, action }: { text: string; action?: React.ReactNode }) {
+  return (
+    <div className="px-5 py-10 text-center">
+      <p className="text-sm text-gray-500">{text}</p>
+      {action && <div className="mt-3">{action}</div>}
+    </div>
+  );
+}
+
+function Skeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="space-y-3 p-5">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="h-10 animate-pulse rounded-lg bg-gray-100" />
+      ))}
+    </div>
+  );
+}
+
+/* ─── Page ─────────────────────────────────────────────────────── */
 export default function Dashboard() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
-  const [isVisible, setIsVisible] = useState(false);
   const [tokenBalance, setTokenBalance] = useState<TokenBalance | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [guides, setGuides] = useState<Guide[] | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[] | null>(null);
   const [teamInsights, setTeamInsights] = useState<GuideInsightSummary[] | null>(null);
   const [insightThreshold, setInsightThreshold] = useState(5);
-  const [inProgram, setInProgram] = useState(false);
 
   useEffect(() => {
-    if (!authLoading && !user) {
-      router.push('/login');
-    }
-    // Trigger entrance animation
-    setIsVisible(true);
+    if (!authLoading && !user) router.push('/login');
   }, [user, authLoading, router]);
 
-  // Fetch token balance
-  useEffect(() => {
-    if (user) {
-      fetchTokenBalance();
-    }
-  }, [user]);
-
-  // Business Support Program members get a shortcut to their Leadership Info page
-  useEffect(() => {
-    if (!user) return;
-    fetch('/api/program/me')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setInProgram(!!d?.participant))
-      .catch(() => setInProgram(false));
-  }, [user]);
-
-  // Team insights are analyzed lazily here (no cron): guides that collected
-  // enough new team questions/feedback get analyzed when the owner visits.
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
+
+    fetch('/api/user/profile')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => !cancelled && setTokenBalance(d?.tokenBalance ?? null))
+      .catch((e) => console.error('Error fetching token balance:', e));
+
+    fetch('/api/user/guides')
+      .then((r) => (r.ok ? r.json() : { guides: [] }))
+      .then((d) => !cancelled && setGuides(d.guides || []))
+      .catch(() => !cancelled && setGuides([]));
+
+    // Same query as the Work Submissions page
+    (async () => {
+      const { data: owned } = await supabase.from('guides').select('id').eq('user_id', user.id);
+      const ids = (owned || []).map((g) => g.id);
+      if (!ids.length) {
+        if (!cancelled) setSubmissions([]);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('media_uploads')
+        .select('id, file_type, ai_score, approval_status, created_at, worker_name, worker_email, guide_id')
+        .in('guide_id', ids)
+        .order('created_at', { ascending: false });
+      if (error) console.error(error);
+      if (!cancelled) setSubmissions((data as Submission[]) || []);
+    })();
+
+    // Team insights are analyzed lazily here (no cron): guides that collected
+    // enough new team questions/feedback get analyzed when the owner visits.
     (async () => {
       try {
         const res = await fetch('/api/team-insights/refresh', { method: 'POST', credentials: 'include' });
@@ -82,351 +179,300 @@ export default function Dashboard() {
         if (!cancelled) setTeamInsights([]);
       }
     })();
-    return () => { cancelled = true; };
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
-  const fetchTokenBalance = async () => {
-    try {
-      const res = await fetch('/api/user/profile');
-      if (!res.ok) throw new Error('Failed to fetch profile');
-      const data = await res.json();
-      setTokenBalance(data.tokenBalance);
-    } catch (error) {
-      console.error('Error fetching token balance:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const guideTitle = useMemo(() => new Map((guides || []).map((g) => [g.id, g.title])), [guides]);
 
-  if (authLoading || loading) {
+  const stats = useMemo(() => {
+    const subs = submissions || [];
+    const scores = subs.map((s) => s.ai_score?.score).filter((n): n is number => typeof n === 'number');
+    return {
+      tokens: (tokenBalance?.subscription_tokens || 0) + (tokenBalance?.package_tokens || 0),
+      guides: guides?.length ?? 0,
+      public: guides?.filter((g) => g.is_public).length ?? 0,
+      views: guides?.reduce((sum, g) => sum + (g.views || 0), 0) ?? 0,
+      pending: subs.filter((s) => s.approval_status === 'pending').length,
+      submissions: subs.length,
+      avgScore: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
+      suggestions: (teamInsights || []).reduce((sum, g) => sum + g.pendingSuggestions, 0),
+    };
+  }, [tokenBalance, guides, submissions, teamInsights]);
+
+  if (authLoading || !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center">
         <div className="text-xl">Loading...</div>
       </div>
     );
   }
 
-  if (!user) return null;
+  const firstName = (user.full_name || '').trim().split(/\s+/)[0] || user.email;
+  const dataReady = guides !== null && submissions !== null;
 
-  const totalTokens = (tokenBalance?.subscription_tokens || 0) + (tokenBalance?.package_tokens || 0);
-
-  // Stats based on real token data
-  const stats = [
-    {
-      label: 'Subscription Tokens',
-      value: tokenBalance?.subscription_tokens?.toLocaleString() || '0',
-      sub: tokenBalance?.month_year
-        ? `Resets: ${new Date(tokenBalance.month_year + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`
-        : 'Monthly reset',
-      icon: SparklesIcon,
-      color: 'text-blue-600',
-      bg: 'from-blue-50 to-indigo-50',
-    },
-    {
-      label: 'Package Tokens',
-      value: tokenBalance?.package_tokens?.toLocaleString() || '0',
-      sub: 'One‑time purchase, never expire',
-      icon: CurrencyDollarIcon,
-      color: 'text-green-600',
-      bg: 'from-green-50 to-emerald-50',
-    },
-    {
-      label: 'Total Available',
-      value: totalTokens.toLocaleString(),
-      sub: 'Ready to use',
-      icon: SparklesIcon,
-      color: 'text-amber-600',
-      bg: 'from-amber-50 to-orange-50',
-    },
+  const checklist = [
+    { done: stats.guides > 0, label: 'Create your first guide', href: '/create' },
+    { done: stats.views > 0, label: 'Share a guide with your team', href: '/guides' },
+    { done: stats.submissions > 0, label: 'Receive your first work submission', href: '/submissions' },
   ];
+  const showChecklist = dataReady && checklist.some((c) => !c.done);
 
-  const programActions = [
-    ...(inProgram
-      ? [
-          {
-            title: 'Leadership Info',
-            description: 'Business Support Program: your business profile, capstone and community.',
-            href: '/leadership-info',
-            icon: AcademicCapIcon,
-            bgGradient: 'from-slate-800 to-slate-950',
-            textColor: 'text-white',
-          },
-        ]
-      : []),
-    ...(user.role === 'admin'
-      ? [
-          {
-            title: 'Admin Dashboard',
-            description: 'Users, program participants, catalog, lessons and email schedule.',
-            href: '/admin',
-            icon: ShieldCheckIcon,
-            bgGradient: 'from-rose-600 to-rose-800',
-            textColor: 'text-white',
-          },
-        ]
-      : []),
-  ];
+  const attention = [
+    stats.pending > 0 && {
+      href: '/submissions',
+      icon: ClockIcon,
+      text: `${stats.pending} submission${stats.pending > 1 ? 's' : ''} waiting for your review`,
+      tone: 'border-amber-200 bg-amber-50 text-amber-800',
+    },
+    stats.suggestions > 0 && {
+      href: '#insights',
+      icon: LightBulbIcon,
+      text: `${stats.suggestions} AI suggestion${stats.suggestions > 1 ? 's' : ''} to improve your guides`,
+      tone: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    },
+  ].filter(Boolean) as { href: string; icon: typeof ClockIcon; text: string; tone: string }[];
 
-  const actions = [
-    ...programActions,
+  const tiles = [
     {
-      title: 'Create New Guide',
-      description: 'Start a new task guide using AI assistance.',
-      href: '/create',
-      icon: PlusCircleIcon,
-      bgGradient: 'from-primary-500 to-primary-700',
-      textColor: 'text-white',
+      label: 'Tokens available',
+      value: tokenBalance ? stats.tokens.toLocaleString() : '–',
+      sub: tokenBalance
+        ? `${tokenBalance.subscription_tokens.toLocaleString()} monthly · ${tokenBalance.package_tokens.toLocaleString()} package`
+        : 'Loading…',
+      href: '/settings',
+      icon: SparklesIcon,
     },
     {
-      title: 'My Guides',
-      description: 'View and manage your existing guides.',
+      label: 'Guides',
+      value: guides ? stats.guides : '–',
+      sub: guides ? `${stats.public} public · ${stats.guides - stats.public} private` : 'Loading…',
       href: '/guides',
       icon: DocumentTextIcon,
-      bgGradient: 'from-blue-500 to-blue-700',
-      textColor: 'text-white',
     },
     {
-      title: 'Explore',
-      description: 'Discover guides created by the community.',
-      href: '/explore',
-      icon: GlobeAltIcon,
-      bgGradient: 'from-teal-500 to-cyan-700',
-      textColor: 'text-white',
+      label: 'Guide views',
+      value: guides ? stats.views.toLocaleString() : '–',
+      sub: 'Across all your guides',
+      href: '/guides',
+      icon: EyeIcon,
     },
     {
-      title: 'Sell a Guide',
-      description: 'List your private guide for sale.',
-      href: '/sell',
-      icon: ShoppingCartIcon,
-      bgGradient: 'from-amber-500 to-orange-700',
-      textColor: 'text-white',
-    },
-    {
-      title: 'Work Submissions',
-      description: 'See photos and videos from workers who followed your guides.',
+      label: 'Awaiting review',
+      value: submissions ? stats.pending : '–',
+      sub: submissions
+        ? `${stats.submissions} submissions${stats.avgScore !== null ? ` · avg score ${stats.avgScore}` : ''}`
+        : 'Loading…',
       href: '/submissions',
       icon: PhotoIcon,
-      bgGradient: 'from-green-500 to-green-700',
-      textColor: 'text-white',
-    },
-    {
-      title: 'Settings',
-      description: 'Manage your account and preferences.',
-      href: '/settings',
-      icon: Cog6ToothIcon,
-      bgGradient: 'from-purple-500 to-purple-700',
-      textColor: 'text-white',
     },
   ];
 
   return (
     <main className="min-h-screen bg-gray-50">
       <Navbar />
-
-      {/* Hero / Header Section with gradient and wave */}
-      <section className="relative pt-28 pb-16 px-6 overflow-hidden bg-gradient-to-br from-primary-600 via-blue-700 to-primary-800">
-        {/* Animated background blobs */}
-        <div className="absolute inset-0 opacity-20">
-          <div className="absolute top-0 left-1/4 w-96 h-96 bg-white rounded-full blur-3xl animate-pulse" />
-          <div className="absolute bottom-0 right-1/4 w-72 h-72 bg-amber-300 rounded-full blur-3xl animate-pulse delay-1000" />
-        </div>
-
-        <div className="max-w-6xl mx-auto relative z-10">
-          <div
-            className={`transition-all duration-1000 ${
-              isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'
-            }`}
-          >
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-              <div>
-                <span className="inline-block bg-white/20 backdrop-blur-sm text-white px-4 py-1 rounded-full text-sm font-semibold tracking-wide mb-4">
-                  👋 Welcome back
-                </span>
-                <h1 className="text-3xl sm:text-4xl font-extrabold text-white">
-                  {user.full_name || user.email}!
-                </h1>
-                <p className="text-blue-100 mt-1 text-lg">
-                  Your dashboard is ready. Let’s make today productive.
-                </p>
-              </div>
-              <div className="flex items-center gap-4">
-                <Link
-                  href="/create"
-                  className="bg-white text-primary-700 px-6 py-2.5 rounded-full font-bold hover:shadow-lg transition transform hover:scale-105 flex items-center gap-2"
-                >
-                  <PlusCircleIcon className="h-5 w-5" />
-                  New Guide
-                </Link>
-              </div>
+      <ToolsLayout>
+        <div className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 pb-12 pt-8 sm:px-6">
+          {/* Header */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-sm text-gray-500">{greeting()},</p>
+              <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">{firstName}</h1>
             </div>
+            <Link
+              href="/create"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-primary-700"
+            >
+              <PlusIcon className="h-4 w-4" /> New guide
+            </Link>
+          </div>
 
-            {/* Token Stats Cards (matching settings style) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-8">
-              {stats.map((stat, idx) => (
-                <div
-                  key={idx}
-                  className={`bg-gradient-to-br ${stat.bg} backdrop-blur-sm rounded-xl p-4 border border-white/10 shadow-sm`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`p-2 bg-white/30 rounded-lg ${stat.color}`}>
-                      <stat.icon className="h-6 w-6 text-gray-700" />
-                    </div>
-                    <div>
-                      <div className="text-2xl font-bold text-gray-900">{stat.value}</div>
-                      <div className="text-sm text-gray-600">{stat.label}</div>
-                    </div>
-                  </div>
-                  <div className="mt-2 text-xs text-gray-500">{stat.sub}</div>
-                </div>
+          {/* Needs attention */}
+          {attention.length > 0 && (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {attention.map((a) => (
+                <Link key={a.text} href={a.href} className={`flex flex-1 items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium transition hover:shadow-sm ${a.tone}`}>
+                  <a.icon className="h-5 w-5 shrink-0" />
+                  <span className="flex-1">{a.text}</span>
+                  <ArrowRightIcon className="h-4 w-4 shrink-0" />
+                </Link>
               ))}
             </div>
+          )}
 
-            {/* Quick buy tokens link */}
-            <div className="mt-4 text-right">
-              <Link
-                href="/token-packs"
-                className="text-sm text-blue-200 hover:text-white transition-colors underline underline-offset-2"
-              >
-                Buy more tokens →
-              </Link>
-            </div>
-          </div>
-        </div>
-
-        {/* Wave divider */}
-        <div className="absolute bottom-0 left-0 right-0">
-          <svg viewBox="0 0 1440 80" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full">
-            <path
-              d="M0 40L60 46.7C120 53.3 240 66.7 360 66.7C480 66.7 600 53.3 720 46.7C840 40 960 40 1080 46.7C1200 53.3 1320 66.7 1380 73.3L1440 80V80H0V40Z"
-              fill="white"
-            />
-          </svg>
-        </div>
-      </section>
-
-      {/* Action Cards */}
-      <div className="max-w-6xl mx-auto px-6 -mt-6 relative z-20 pb-16">
-        <div
-          className={`transition-all duration-1000 delay-300 ${
-            isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'
-          }`}
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {actions.map((action, idx) => (
-              <Link
-                key={idx}
-                href={action.href}
-                className="group relative overflow-hidden rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-2"
-              >
-                <div
-                  className={`absolute inset-0 bg-gradient-to-br ${action.bgGradient} opacity-90 group-hover:opacity-100 transition-opacity`}
-                />
-                <div className="relative p-6 text-white">
-                  <div className="mb-4 inline-block p-3 bg-white/20 rounded-xl group-hover:scale-110 transition-transform duration-300">
-                    <action.icon className="h-8 w-8" />
-                  </div>
-                  <h2 className="text-xl font-bold mb-1">{action.title}</h2>
-                  <p className="text-sm text-white/80">{action.description}</p>
-                  <div className="mt-4 flex items-center text-sm font-semibold">
-                    <span>Get started</span>
-                    <svg
-                      className="ml-2 w-4 h-4 transition-transform group-hover:translate-x-1"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                    </svg>
-                  </div>
+          {/* Stat tiles */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {tiles.map((t) => (
+              <Link key={t.label} href={t.href} className="group rounded-2xl border border-gray-200 bg-white p-4 transition hover:border-primary-200 hover:shadow-sm sm:p-5">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-gray-500">{t.label}</p>
+                  <t.icon className="h-5 w-5 text-gray-300 transition group-hover:text-primary-500" />
                 </div>
+                <p className="mt-1 text-2xl font-bold text-gray-900 sm:text-3xl">{t.value}</p>
+                <p className="mt-1 truncate text-xs text-gray-400">{t.sub}</p>
               </Link>
             ))}
           </div>
-        </div>
 
-        {/* Team Insights */}
-        <div
-          className={`mt-12 transition-all duration-1000 delay-500 ${
-            isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'
-          }`}
-        >
-          <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
-            <div className="flex items-center gap-2 text-gray-700 mb-1">
-              <ChartBarIcon className="h-5 w-5 text-blue-600" />
-              <h3 className="font-semibold">Team Insights</h3>
-            </div>
-            <p className="text-sm text-gray-500 mb-4">
-              How well your team understands your guides, based on their questions and feedback — with AI suggestions to improve each SOP.
-            </p>
-
-            {teamInsights === null ? (
-              <div className="text-sm text-gray-500 flex items-center gap-2">
-                <svg className="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Checking for new team activity…
+          {/* Getting started */}
+          {showChecklist && (
+            <section className="rounded-2xl border border-primary-100 bg-primary-50/50 p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-gray-900">Getting started</h2>
+                <span className="text-sm text-gray-500">
+                  {checklist.filter((c) => c.done).length} of {checklist.length} done
+                </span>
               </div>
-            ) : teamInsights.length === 0 ? (
-              <p className="text-sm text-gray-600">
-                No team activity yet. Share a guide with your team — after {insightThreshold} questions or feedback you&apos;ll see their comprehension profile here.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {teamInsights.map(g => (
-                  <Link
-                    key={g.guideId}
-                    href={`/insights/${g.guideId}`}
-                    className="block rounded-xl border border-gray-200 p-4 hover:border-blue-300 hover:shadow-md transition"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <h4 className="font-medium text-gray-900 line-clamp-2">{g.title}</h4>
-                      {g.pendingSuggestions > 0 && (
-                        <span className="shrink-0 px-2 py-0.5 rounded-full text-xs bg-green-100 text-green-800">
-                          {g.pendingSuggestions} suggestion{g.pendingSuggestions > 1 ? 's' : ''}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-2 flex items-baseline gap-3 text-sm text-gray-600">
-                      {g.comprehensionScore !== null ? (
-                        <span>
-                          <span className="text-xl font-bold text-gray-900">{g.comprehensionScore}</span>
-                          <span className="text-gray-400">/100</span> comprehension
-                        </span>
-                      ) : (
-                        <span className="text-gray-500">Collecting signals…</span>
-                      )}
-                    </div>
-                    <div className="mt-2 text-xs text-gray-500">
-                      {g.totalSignals} questions &amp; feedback
-                      {g.newSignals > 0 && ` · ${Math.min(g.newSignals, insightThreshold)}/${insightThreshold} new until next analysis`}
-                    </div>
-                  </Link>
+              <ul className="mt-3 grid gap-2 sm:grid-cols-3">
+                {checklist.map((c) => (
+                  <li key={c.label}>
+                    <Link
+                      href={c.href}
+                      className={`flex items-center gap-2 rounded-xl border bg-white px-3 py-2.5 text-sm transition ${
+                        c.done ? 'border-gray-100 text-gray-400 line-through' : 'border-gray-200 font-medium text-gray-800 hover:border-primary-300'
+                      }`}
+                    >
+                      {c.done ? <CheckCircleSolid className="h-5 w-5 shrink-0 text-emerald-500" /> : <CheckCircleIcon className="h-5 w-5 shrink-0 text-gray-300" />}
+                      {c.label}
+                    </Link>
+                  </li>
                 ))}
-              </div>
-            )}
+              </ul>
+            </section>
+          )}
+
+          {/* Recent guides + submissions */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title="Recent guides" icon={DocumentTextIcon} href="/guides">
+              {guides === null ? (
+                <Skeleton />
+              ) : guides.length === 0 ? (
+                <PanelEmpty
+                  text="You haven’t created any guides yet."
+                  action={<Link href="/create" className="text-sm font-medium text-primary-600 hover:underline">Create your first guide</Link>}
+                />
+              ) : (
+                <ul className="divide-y divide-gray-100">
+                  {guides.slice(0, 5).map((g) => (
+                    <li key={g.id}>
+                      <Link href={`/guides/${g.slug}`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-gray-50">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-gray-900">{g.title}</span>
+                          <span className="mt-0.5 flex items-center gap-3 text-xs text-gray-500">
+                            <span className="flex items-center gap-1">
+                              {g.is_public ? <GlobeAltIcon className="h-3.5 w-3.5" /> : <LockClosedIcon className="h-3.5 w-3.5" />}
+                              {g.is_public ? 'Public' : 'Private'}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <EyeIcon className="h-3.5 w-3.5" /> {(g.views || 0).toLocaleString()}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs text-gray-400">{timeAgo(g.created_at)}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+
+            <Panel title="Recent submissions" icon={PhotoIcon} href="/submissions">
+              {submissions === null ? (
+                <Skeleton />
+              ) : submissions.length === 0 ? (
+                <PanelEmpty text="Work your team submits on your guides will show up here." />
+              ) : (
+                <ul className="divide-y divide-gray-100">
+                  {submissions.slice(0, 5).map((s) => {
+                    const score = s.ai_score?.score;
+                    return (
+                      <li key={s.id}>
+                        <Link href="/submissions" className="flex items-center gap-3 px-5 py-3 transition hover:bg-gray-50">
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-gray-900">
+                              {s.worker_name || s.worker_email || 'Anonymous worker'}
+                            </span>
+                            <span className="block truncate text-xs text-gray-500">
+                              {guideTitle.get(s.guide_id) || 'Guide'} · {timeAgo(s.created_at)}
+                            </span>
+                          </span>
+                          {typeof score === 'number' && (
+                            <span className="shrink-0 text-xs font-semibold text-gray-600">{score}/100</span>
+                          )}
+                          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLES[s.approval_status] || 'bg-gray-100 text-gray-600'}`}>
+                            {s.approval_status}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Panel>
+          </div>
+
+          {/* Team insights */}
+          <div id="insights" className="scroll-mt-24">
+            <Panel title="Team insights" icon={ChartBarIcon}>
+              <p className="px-5 pt-4 text-sm text-gray-500">
+                How well your team understands each guide, based on their questions and feedback, with AI suggestions to improve it.
+              </p>
+              {teamInsights === null ? (
+                <p className="flex items-center gap-2 px-5 py-6 text-sm text-gray-500">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-primary-500" />
+                  Checking for new team activity…
+                </p>
+              ) : teamInsights.length === 0 ? (
+                <p className="px-5 py-6 text-sm text-gray-600">
+                  No team activity yet. Share a guide with your team. After {insightThreshold} questions or feedback, you&apos;ll see how well they understand it here.
+                </p>
+              ) : (
+                <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {teamInsights.map((g) => (
+                    <Link
+                      key={g.guideId}
+                      href={`/insights/${g.guideId}`}
+                      className="block rounded-xl border border-gray-200 p-4 transition hover:border-primary-200 hover:shadow-sm"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="line-clamp-2 text-sm font-medium text-gray-900">{g.title}</h3>
+                        {g.pendingSuggestions > 0 && (
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                            {g.pendingSuggestions} suggestion{g.pendingSuggestions > 1 ? 's' : ''}
+                          </span>
+                        )}
+                      </div>
+                      {g.comprehensionScore !== null ? (
+                        <>
+                          <p className="mt-3 text-sm text-gray-600">
+                            <span className="text-2xl font-bold text-gray-900">{g.comprehensionScore}</span>
+                            <span className="text-gray-400">/100</span> comprehension
+                          </p>
+                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-100">
+                            <div
+                              className={`h-full rounded-full ${g.comprehensionScore >= 70 ? 'bg-emerald-500' : g.comprehensionScore >= 40 ? 'bg-amber-500' : 'bg-red-500'}`}
+                              style={{ width: `${g.comprehensionScore}%` }}
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <p className="mt-3 text-sm text-gray-500">Collecting signals…</p>
+                      )}
+                      <p className="mt-2 text-xs text-gray-500">
+                        {g.totalSignals} questions &amp; feedback
+                        {g.newSignals > 0 && ` · ${Math.min(g.newSignals, insightThreshold)}/${insightThreshold} new until next analysis`}
+                      </p>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </Panel>
           </div>
         </div>
-
-        {/* Quick tip placeholder */}
-        <div
-          className={`mt-12 transition-all duration-1000 delay-500 ${
-            isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'
-          }`}
-        >
-          <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
-            <div className="flex items-center gap-2 text-gray-700 mb-3">
-              <SparklesIcon className="h-5 w-5 text-amber-500" />
-              <h3 className="font-semibold">Quick Tip</h3>
-            </div>
-            <p className="text-gray-600 text-sm">
-              💡 You can generate a guide from any task description. Just click <strong>“Create New Guide”</strong> and let AI do the heavy lifting.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <Footer />
+        <Footer />
+      </ToolsLayout>
     </main>
   );
 }

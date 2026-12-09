@@ -14,7 +14,6 @@ import {
   ClockIcon,
   ExclamationTriangleIcon,
   QuestionMarkCircleIcon,
-  CalendarDaysIcon,
 } from '@heroicons/react/24/outline';
 import { LEADERSHIP_COPY, type LeadershipCopy, type LeadershipLocale } from '@/lib/leadership-copy';
 import type { ProgramCheckout } from '@/lib/program/config';
@@ -114,7 +113,7 @@ function withSubscribeCopy(t: LeadershipCopy): LeadershipCopy {
     ...t,
     hero: {
       ...t.hero,
-      eyebrow: 'InstructJet · SaaS business support · Weekly',
+      eyebrow: 'InstructJet · Business Support Program · Weekly',
       fullProgramme: 'Business Support Program',
       meta: { ...t.hero.meta, apply: 'Instant access after checkout' },
     },
@@ -130,7 +129,7 @@ function withSubscribeCopy(t: LeadershipCopy): LeadershipCopy {
       items: t.faq.items
         .filter((f) => !f.q.startsWith('Rp150'))
         .map((f) =>
-          f.q.startsWith('What if the programme isn’t right for me?')
+          f.q.startsWith('What if the program isn’t right for me?')
             ? { ...f, a: 'You can cancel your subscription any time from your settings, and it will not renew. Questions before joining? Send them through the form below and we will answer honestly.' }
             : f.q.startsWith('What happens after the 3 months?')
               ? { q: 'What happens if I cancel?', a: 'You keep your redesigned SOPs, your templates, your certificates and your website. Claude Cowork and InstructJet Premium access lasts while your subscription is active.' }
@@ -479,7 +478,7 @@ function ApplicationForm({ t, locale }: { t: LeadershipCopy['form']; locale: Lea
     setErrorMsg('');
 
     const message = [
-      '[Leadership Support Program – Application]',
+      '[Business Support Program – Application]',
       `Page language: ${locale}`,
       `WhatsApp: ${form.whatsapp || '-'}`,
       `Role & business: ${form.role || '-'}`,
@@ -674,9 +673,6 @@ export default function LeadershipLanding({
             </div>
             <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-slate-400">
               <span className="flex items-center gap-2">
-                <CalendarDaysIcon className="h-4 w-4 text-amber-300" /> {t.hero.meta.time}
-              </span>
-              <span className="flex items-center gap-2">
                 <UserGroupIcon className="h-4 w-4 text-amber-300" /> {t.hero.meta.seats(COHORT_SEATS)}
               </span>
               <span className="flex items-center gap-2">
@@ -818,24 +814,41 @@ export default function LeadershipLanding({
 
           <div className="mt-20 max-w-3xl">
             <Heading className="!text-2xl sm:!text-3xl lg:!text-4xl">{t.problem.leversTitle}</Heading>
+            <p className="mt-4 text-lg leading-relaxed text-slate-600">{t.problem.leversBody}</p>
           </div>
-          <div className="mt-8 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {t.problem.levers.map((l) => (
-              <div key={l.title} className="flex flex-col rounded-2xl border border-slate-200 bg-white p-6">
+              <div key={l.title} className="flex flex-col rounded-3xl border border-slate-200 bg-white p-6 sm:p-7">
                 <div className="flex items-center gap-3">
-                  <l.icon className="h-6 w-6 text-primary-500" />
-                  <h3 className="font-semibold text-slate-900">{l.title}</h3>
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-50">
+                    <l.icon className="h-6 w-6 text-primary-500" />
+                  </span>
+                  <h3 className="font-(family-name:--font-display) text-xl font-semibold text-slate-900">{l.title}</h3>
                 </div>
-                <p className="mt-4 text-sm text-slate-500">
-                  <span className="font-semibold text-slate-700">{t.problem.aloneLabel}</span>
-                  {l.alone}
-                </p>
-                <p className="mt-2 text-sm text-slate-500">
-                  <span className="font-semibold text-slate-700">{t.problem.payoffLabel}</span>
-                  {l.effect}
-                </p>
+                <p className="mt-5 text-xs font-semibold uppercase tracking-wider text-slate-400">{t.problem.aloneLabel}</p>
+                <p className="mt-1 text-sm text-slate-500">{l.alone}</p>
+                <div className="mt-5 rounded-2xl bg-primary-50/70 p-5 ring-1 ring-primary-100">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-primary-600">{t.problem.howLabel}</p>
+                  <ol className="mt-3 space-y-3">
+                    {l.how.map((step, i) => (
+                      <li key={step} className="flex gap-3 text-[15px] leading-snug text-slate-800">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-500 text-xs font-semibold text-white">
+                          {i + 1}
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+                <div className="mt-5 flex-1">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{t.problem.payoffLabel}</p>
+                  <p className="mt-1 flex gap-2 font-semibold text-slate-900">
+                    <CheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-primary-500" />
+                    {l.effect}
+                  </p>
+                </div>
                 {l.stat && l.source && (
-                  <div className="mt-4 border-t border-slate-100 pt-4">
+                  <div className="mt-5 border-t border-slate-100 pt-4">
                     <p className="text-sm text-slate-600">
                       <span className="font-(family-name:--font-display) text-xl font-semibold text-slate-900">{l.stat}</span>{' '}
                       {l.statLabel}

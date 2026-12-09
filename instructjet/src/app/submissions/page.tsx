@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase-client';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import ToolsLayout from '@/components/ToolsLayout';
 import Link from 'next/link';
 import { downloadSubmissionPdf } from '@/lib/pdf-utils';
 import ReactMarkdown from 'react-markdown';
@@ -578,7 +579,8 @@ export default function SubmissionsPage() {
   return (
     <main className="min-h-screen bg-gray-50">
       <Navbar />
-      <div className="pt-24 pb-12 px-4 sm:px-6 max-w-7xl mx-auto">
+      <ToolsLayout>
+      <div className="pt-8 pb-12 px-4 sm:px-6 w-full flex-1 max-w-7xl mx-auto">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-6">
           <div>
@@ -687,6 +689,7 @@ export default function SubmissionsPage() {
         />
       )}
       <Footer />
+      </ToolsLayout>
     </main>
   );
 }
