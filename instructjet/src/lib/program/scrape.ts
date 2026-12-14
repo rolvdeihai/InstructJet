@@ -18,17 +18,34 @@
 //   4. Validate Code re-checks the LLM: the link must be one we saw, events need
 //               a future date (structured data wins over the LLM), cancelled /
 //               ended / past-deadline items are dropped, quality < 3 dropped.
-//   5. Store    Upsert by registration URL; existing items are re-checked and
-//               deactivated when their link dies or the event ends.
+//   5. Store    Upsert by registration URL. Search results we already hold
+//               as fresh (and checked this week) skip steps 2-4 and only count
+//               as "seen again". Items in needs_check / expired come back to
+//               fresh when found again with a date that is still valid.
+//   6. Status   fresh → expired when the event/deadline passes or the link is
+//               confirmed dead; fresh → needs_check when nothing confirmed it
+//               within its type's freshness window (FreshDays). Being found
+//               by search or passing a live re-check confirms an item.
+//               Low-quality / off-topic candidates are never stored at all.
 import { jsonrepair } from 'jsonrepair';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { BUSINESS_CATEGORIES, CATEGORY_VALUES, type CatalogType, type ProgramProfile } from './config';
+import {
+  BUSINESS_CATEGORIES,
+  CATEGORY_VALUES,
+  freshDaysFor,
+  mergeFreshDays,
+  statusFields,
+  type CatalogType,
+  type ProgramProfile,
+} from './config';
 import { getProgramSettings, mapLimit } from './server';
 
 // ─── Tunables ──────────────────────────────────────────────────────────────
 const SEARCH_TIMEOUT_MS = 20_000;
 const PAGE_TIMEOUT_MS = 8_000;
-const MAX_PAGES_PER_TYPE = 24; // pages fetched for verification per type
+const RESULTS_PER_QUERY = 10;
+const MAX_QUERIES_PER_TYPE = 16;
+const MAX_PAGES_PER_TYPE = 24; // pages fetched for verification per type (per part)
 const MAX_INVITES_PER_TYPE = 20;
 const LISTING_EXPAND_MAX = 5; // events taken from one listing page
 const LLM_BATCH = 8;
@@ -48,6 +65,8 @@ const COURSE_SITES = [
   'academy.hubspot.com', 'skillshop.withgoogle.com', 'grow.google', 'learn.microsoft.com',
   'open.edu', 'saylor.org', 'simplilearn.com', 'mygreatlearning.com', 'semrush.com', 'netacad.com',
   'cognitiveclass.ai', 'coursera.org', 'edx.org',
+  'skillsbuild.org', 'skillbuilder.aws', 'cloudskillsboost.google', 'trailhead.salesforce.com',
+  'kaggle.com', 'freecodecamp.org',
 ];
 
 const EVENT_PAGE_RE =
@@ -244,7 +263,7 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs = SEARCH_TIME
 }
 
 // ─── Search providers ──────────────────────────────────────────────────────
-async function tavily(task: SearchTask, max = 8): Promise<RawResult[]> {
+async function tavily(task: SearchTask, max = RESULTS_PER_QUERY): Promise<RawResult[]> {
   const key = process.env.TAVILY_PROGRAM_API_KEY;
   if (!key) throw new Error('TAVILY_PROGRAM_API_KEY not set');
   const data = await fetchJson('https://api.tavily.com/search', {
@@ -262,7 +281,7 @@ async function tavily(task: SearchTask, max = 8): Promise<RawResult[]> {
   return (data.results || []).map((r: any) => ({ title: r.title || '', url: r.url || '', content: r.content || '' }));
 }
 
-async function langSearch(task: SearchTask, count = 8): Promise<RawResult[]> {
+async function langSearch(task: SearchTask, count = RESULTS_PER_QUERY): Promise<RawResult[]> {
   const key = process.env.LANGSEARCH_API_KEY;
   if (!key) throw new Error('LANGSEARCH_API_KEY not set');
   // No domain filter in LangSearch: bias the query towards the first site instead
@@ -319,23 +338,36 @@ export function buildQueries(profiles: ProgramProfile[], extra: string[] = []): 
     // Networking: single event pages on ticketing platforms
     { type: 'networking_event', query: `virtual networking event entrepreneurs founders ${monthYear}`, domains: EVENT_SITES },
     { type: 'networking_event', query: `online networking event small business owners ${monthYear} ${next}`, domains: EVENT_SITES },
+    { type: 'networking_event', query: `online business networking for startup founders ${next}`, domains: EVENT_SITES },
+    { type: 'networking_event', query: `women entrepreneurs virtual networking event ${monthYear}`, domains: EVENT_SITES },
     // Investor: application pages (F6S/Gust) + pitch nights on event platforms + open web
     { type: 'investor_event', query: `startup pitch competition ${year} applications open`, domains: INVESTOR_SITES },
     { type: 'investor_event', query: `online pitch event founders meet investors ${monthYear}`, domains: EVENT_SITES },
     { type: 'investor_event', query: `SME startup accelerator demo day apply now deadline ${year}`, fresh: true },
+    { type: 'investor_event', query: `angel investors pitch night startups register ${monthYear}`, domains: EVENT_SITES },
+    { type: 'investor_event', query: `accelerator program for small businesses applications open ${year}`, domains: ['f6s.com', 'gust.com'] },
+    { type: 'investor_event', query: `small business grant competition apply deadline ${year}`, fresh: true },
     // Courses: course pages where course + certificate are free
     { type: 'course', query: 'free leadership and management course with free certificate', domains: COURSE_SITES },
     { type: 'course', query: 'free digital marketing certification course', domains: COURSE_SITES },
     { type: 'course', query: 'free project management agile course certificate of completion', domains: COURSE_SITES },
+    { type: 'course', query: 'free sales and customer service training with certificate', domains: COURSE_SITES },
+    { type: 'course', query: 'free business finance and accounting basics course certificate', domains: COURSE_SITES },
+    { type: 'course', query: 'free AI for business course with free certificate or badge', domains: COURSE_SITES },
+    { type: 'course', query: 'free e-commerce and online store course with certificate', domains: COURSE_SITES },
+    { type: 'course', query: 'free data analytics for business beginners badge course', domains: COURSE_SITES },
     // Communities: invite links are extracted from the pages and checked live
     { type: 'community', query: 'entrepreneur community Telegram group invite link t.me' },
     { type: 'community', query: 'small business owners founders Discord server invite discord.gg' },
     { type: 'community', query: 'WhatsApp community for entrepreneurs join link chat.whatsapp.com' },
+    { type: 'community', query: 'startup founders Telegram chat join t.me list' },
+    { type: 'community', query: 'Discord servers for entrepreneurs and startup founders discord.gg' },
   ];
   for (const loc of locations) {
     tasks.push({ type: 'networking_event', query: `business networking event ${loc} ${monthYear}`, domains: EVENT_SITES, near: loc });
     tasks.push({ type: 'networking_event', query: `${loc} entrepreneurs networking meetup register ${monthYear}`, fresh: true, near: loc });
     tasks.push({ type: 'investor_event', query: `${loc} startup pitch competition investors ${year} apply`, fresh: true, near: loc });
+    tasks.push({ type: 'community', query: `${loc} entrepreneurs business owners Telegram WhatsApp group join` });
   }
   for (const cat of categories) {
     tasks.push({ type: 'course', query: `free ${cat} business course with certificate`, domains: COURSE_SITES });
@@ -346,9 +378,15 @@ export function buildQueries(profiles: ProgramProfile[], extra: string[] = []): 
     const type = (['networking_event', 'investor_event', 'course', 'community', 'other'] as string[]).includes(maybeType.trim())
       ? (maybeType.trim() as CatalogType)
       : 'other';
-    tasks.push({ type, query: type === 'other' ? q : rest.join(':').trim() });
+    // Admin queries go first within their type so the per-type cap never drops them
+    tasks.unshift({ type, query: type === 'other' ? q : rest.join(':').trim() });
   }
-  return tasks.slice(0, 30);
+  const perType = new Map<CatalogType, number>();
+  return tasks.filter((t) => {
+    const n = (perType.get(t.type) || 0) + 1;
+    perType.set(t.type, n);
+    return n <= MAX_QUERIES_PER_TYPE;
+  });
 }
 
 // ─── Page verification ─────────────────────────────────────────────────────
@@ -910,52 +948,124 @@ function finalize(c: Candidate, i: LlmItem): { item?: CleanItem; reason?: string
 }
 
 // ─── Re-check items already in the catalog ─────────────────────────────────
+/**
+ * Opens fresh items not checked for a few days:
+ *   alive               → confirmed: its freshness window starts again
+ *   event ended/cancelled, registration closed (events) → expired
+ *   link/invite dead    → expired (scraped) or needs_check (manual: the admin decides)
+ *   "closed" text on a course/community page → needs_check (weak signal)
+ *   blocked/unknown     → only a note; the freshness window keeps running
+ */
 async function recheckExisting(type: CatalogType | undefined, skipUrls: Set<string>) {
   const cutoff = new Date(Date.now() - RECHECK_AFTER_DAYS * 86_400_000).toISOString();
   let q = supabaseAdmin
     .from('program_catalog')
     .select('id, url, type, source')
-    .eq('is_active', true)
+    .eq('status', 'fresh')
     .or(`verified_at.is.null,verified_at.lt."${cutoff}"`)
+    .order('verified_at', { ascending: true, nullsFirst: true })
     .limit(RECHECK_MAX);
   if (type) q = q.eq('type', type);
   const { data } = await q;
   const rows = (data || []).filter((r) => !skipUrls.has(r.url));
   const nowIso = new Date().toISOString();
   const today = todayIso();
-  let deactivated = 0;
+  const counts = { rechecked: rows.length, confirmed: 0, expired: 0, toReview: 0 };
   await mapLimit(rows, 6, async (r) => {
-    let dead = false;
-    let reason = 'link ok';
+    let outcome: 'alive' | 'over' | 'dead' | 'review' | 'unknown' = 'unknown';
+    let reason = '';
     if (r.type === 'community' || IS_INVITE_RE.test(r.url)) {
       const inv = await checkInvite(r.url);
-      dead = inv.status === 'invalid';
-      reason = dead ? 'invite no longer valid' : inv.status === 'valid' ? 'invite valid' : 'invite not checkable';
+      if (inv.status === 'invalid') [outcome, reason] = ['dead', 'invite no longer valid'];
+      else if (inv.status === 'valid') [outcome, reason] = ['alive', `invite valid${inv.members != null ? ` (${inv.members} members)` : ''}`];
+      else reason = 'invite not checkable';
     } else {
       const p = await checkPage(r.url);
       const ld = p.ld[0];
-      if (p.dead) [dead, reason] = [true, `link dead (HTTP ${p.status || 'error'})`];
-      else if (ld?.endDate && ld.endDate < today) [dead, reason] = [true, 'event ended'];
-      else if (ld?.status && /Cancel/i.test(ld.status)) [dead, reason] = [true, 'event cancelled'];
+      if (p.dead) [outcome, reason] = ['dead', `link dead (HTTP ${p.status || 'error'})`];
+      else if (ld?.endDate && ld.endDate < today) [outcome, reason] = ['over', 'event ended'];
+      else if (ld?.status && /Cancel/i.test(ld.status)) [outcome, reason] = ['over', 'event cancelled'];
+      else if (p.closed) [outcome, reason] = [isEventType(r.type) ? 'over' : 'review', `page says "${p.closed}"`];
       else if (p.blocked) reason = 'site blocked check';
+      else if (p.ok) [outcome, reason] = ['alive', `link ok (HTTP ${p.status})`];
     }
-    // Manual items are never switched off automatically, only annotated
-    const off = dead && r.source === 'scraped';
-    if (off) deactivated++;
-    await supabaseAdmin
-      .from('program_catalog')
-      .update({ verified_at: nowIso, verification_notes: `re-check ${today}: ${reason}`, ...(off ? { is_active: false, updated_at: nowIso } : {}) })
-      .eq('id', r.id);
+    const note = { verified_at: nowIso, verification_notes: `re-check ${today}: ${reason}` };
+    let update: Record<string, unknown> = note;
+    if (outcome === 'alive') {
+      counts.confirmed++;
+      update = { ...note, last_seen_at: nowIso };
+    } else if (outcome === 'over' || (outcome === 'dead' && r.source === 'scraped')) {
+      counts.expired++;
+      update = { ...note, ...statusFields('expired', reason, nowIso) };
+    } else if (outcome === 'dead' || outcome === 'review') {
+      counts.toReview++;
+      update = { ...note, ...statusFields('needs_check', reason, nowIso) };
+    }
+    await supabaseAdmin.from('program_catalog').update(update).eq('id', r.id);
   });
-  return { rechecked: rows.length, deactivated };
+  return counts;
+}
+
+/**
+ * Date expiry and freshness windows, across the whole catalog:
+ *   event date passed / deadline passed (no event date) → expired
+ *   scraped item not confirmed within its window        → needs_check
+ * Manual items have no freshness window: the admin vouches for them.
+ */
+async function applyLifecycle(settingsFreshDays: unknown) {
+  const nowIso = new Date().toISOString();
+  const today = nowIso.slice(0, 10);
+  const live = ['fresh', 'needs_check'];
+  const { data: past } = await supabaseAdmin
+    .from('program_catalog')
+    .update(statusFields('expired', 'event date passed', nowIso))
+    .lt('event_date', today)
+    .in('status', live)
+    .select('id');
+  const { data: closed } = await supabaseAdmin
+    .from('program_catalog')
+    .update(statusFields('expired', 'registration deadline passed', nowIso))
+    .lt('registration_deadline', today)
+    .is('event_date', null)
+    .in('status', live)
+    .select('id');
+
+  const days = mergeFreshDays(settingsFreshDays);
+  const { data: fresh } = await supabaseAdmin
+    .from('program_catalog')
+    .select('id, type, url, last_seen_at')
+    .eq('status', 'fresh')
+    .eq('source', 'scraped')
+    .limit(5000);
+  const staleByWindow = new Map<number, string[]>();
+  for (const r of fresh || []) {
+    const window = freshDaysFor(r.type, r.url, days);
+    if (Date.parse(r.last_seen_at) < Date.now() - window * 86_400_000) {
+      staleByWindow.set(window, [...(staleByWindow.get(window) || []), r.id]);
+    }
+  }
+  let toReview = 0;
+  for (const [window, ids] of staleByWindow) {
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      await supabaseAdmin
+        .from('program_catalog')
+        .update(statusFields('needs_check', `not confirmed for ${window} days (not found by search or re-checked)`, nowIso))
+        .in('id', chunk);
+      toReview += chunk.length;
+    }
+  }
+  return { expired: (past?.length || 0) + (closed?.length || 0), toReview };
 }
 
 // ─── Main entry ────────────────────────────────────────────────────────────
 /**
  * `onlyType` scrapes a single catalog type. The Apps Script calls once per
- * type because UrlFetchApp gives up after ~60 seconds.
+ * type because UrlFetchApp gives up after ~60 seconds. `part` splits a type's
+ * queries further (part 1 of 2 runs queries 0, 2, 4, ...), so each call gets
+ * the full page-verification budget for half the queries.
  */
-export async function runWeeklyScrape(onlyType?: CatalogType) {
+export async function runWeeklyScrape(onlyType?: CatalogType, part?: { index: number; of: number }) {
   const startedAt = Date.now();
   const settings = await getProgramSettings();
 
@@ -965,8 +1075,34 @@ export async function runWeeklyScrape(onlyType?: CatalogType) {
     .eq('status', 'active');
   const profiles = (participants || []).map((p) => (p.profile || {}) as ProgramProfile);
 
-  const tasks = buildQueries(profiles, settings.extra_queries || []).filter((t) => !onlyType || t.type === onlyType);
-  if (tasks.length === 0) return { type: onlyType || 'all', skipped: true, reason: 'no queries for this type' };
+  const label = `${onlyType || 'all'}${part && part.of > 1 ? ` ${part.index}/${part.of}` : ''}`;
+  const tasks = buildQueries(profiles, settings.extra_queries || [])
+    .filter((t) => !onlyType || t.type === onlyType)
+    .filter((_, i) => !part || part.of <= 1 || i % part.of === part.index - 1);
+  if (tasks.length === 0) return { type: label, skipped: true, reason: 'no queries for this type/part' };
+
+  // Known items: results we hold as fresh and checked this week only count as
+  // "seen again" (no page budget spent). Hidden items and past events are skipped.
+  // needs_check / dead-link items go through the full pipeline so they can come back.
+  const today = todayIso();
+  const recent = Date.now() - RECHECK_AFTER_DAYS * 86_400_000;
+  let knownQ = supabaseAdmin
+    .from('program_catalog')
+    .select('id, type, url, source_url, status, event_date, verified_at')
+    .limit(5000);
+  if (onlyType) knownQ = knownQ.eq('type', onlyType);
+  const { data: knownRows } = await knownQ;
+  const known = new Map<string, NonNullable<typeof knownRows>[number]>();
+  for (const k of knownRows || []) {
+    known.set(normalizeUrl(k.url), k);
+    // A listing page or an article with many invites must still be processed
+    if (k.source_url && k.type !== 'community' && !LISTING_URL_RE.test(k.source_url)) {
+      const key = normalizeUrl(k.source_url);
+      if (!known.has(key)) known.set(key, k);
+    }
+  }
+  const seenAgainIds = new Set<string>();
+  let skippedKnown = 0;
 
   const errors: string[] = [];
   let provider = '';
@@ -990,6 +1126,16 @@ export async function runWeeklyScrape(onlyType?: CatalogType) {
       const key = normalizeUrl(r.url);
       if (!r.url || seen.has(key)) continue;
       seen.add(key);
+      const k = known.get(key);
+      if (k) {
+        const pastEvent = !!k.event_date && k.event_date <= today;
+        const checkedRecently = k.status === 'fresh' && !!k.verified_at && Date.parse(k.verified_at) > recent;
+        if (k.status === 'hidden' || pastEvent || checkedRecently) {
+          if (checkedRecently && !pastEvent) seenAgainIds.add(k.id);
+          skippedKnown++;
+          continue;
+        }
+      }
       byType.set(task.type, [...(byType.get(task.type) || []), { ...r, near: task.near }]);
     }
   }
@@ -1040,19 +1186,21 @@ export async function runWeeklyScrape(onlyType?: CatalogType) {
   }
   const unique = [...byTitle.values()];
   const urls = unique.map((u) => u.url);
+  type ExistingRow = { id: string; url: string; source: string; status: string; event_date: string | null; registration_deadline: string | null };
   const { data: existing } = urls.length
-    ? await supabaseAdmin.from('program_catalog').select('id, url, source').in('url', urls)
-    : { data: [] as { id: string; url: string; source: string }[] };
-  const existingByUrl = new Map((existing || []).map((e) => [e.url, e]));
+    ? await supabaseAdmin.from('program_catalog').select('id, url, source, status, event_date, registration_deadline').in('url', urls)
+    : { data: [] as ExistingRow[] };
+  const existingByUrl = new Map(((existing || []) as ExistingRow[]).map((e) => [e.url, e]));
   const nowIso = new Date().toISOString();
 
   const toInsert = unique
     .filter((u) => !existingByUrl.has(u.url))
-    .map((u) => ({ ...u, source: 'scraped', last_seen_at: nowIso, verified_at: nowIso }));
+    .map((u) => ({ ...u, source: 'scraped', last_seen_at: nowIso, verified_at: nowIso, ...statusFields('fresh', 'new from search', nowIso) }));
   if (toInsert.length) {
     const { error } = await supabaseAdmin.from('program_catalog').insert(toInsert);
     if (error) errors.push(`insert: ${error.message}`);
   }
+  let revived = 0;
   await mapLimit(
     unique.filter((u) => existingByUrl.has(u.url)),
     5,
@@ -1063,29 +1211,36 @@ export async function runWeeklyScrape(onlyType?: CatalogType) {
         row.source === 'scraped'
           ? { event_date: u.event_date, registration_deadline: u.registration_deadline, quality_score: u.quality_score, location: u.location, is_online: u.is_online }
           : {};
+      // Found again and passed validation: back to fresh, unless the admin hid it
+      // or (manual items keep their own dates) its dates are no longer valid
+      const eventDate = row.source === 'scraped' ? u.event_date : row.event_date;
+      const deadline = row.source === 'scraped' ? u.registration_deadline : row.registration_deadline;
+      const datesOk = (!eventDate || eventDate > today) && (!deadline || deadline >= today);
+      const revive = (row.status === 'needs_check' || row.status === 'expired') && datesOk;
+      if (revive) revived++;
       await supabaseAdmin
         .from('program_catalog')
-        .update({ ...fresh, last_seen_at: nowIso, verified_at: nowIso, verification_notes: u.verification_notes })
+        .update({
+          ...fresh,
+          last_seen_at: nowIso,
+          verified_at: nowIso,
+          verification_notes: u.verification_notes,
+          ...(revive ? statusFields('fresh', `found again by search ${today}`, nowIso) : {}),
+        })
         .eq('id', row.id);
     }
   );
+  // Fresh items that came up in search again (skipped above): their window restarts
+  const seenAgain = [...seenAgainIds];
+  for (let i = 0; i < seenAgain.length; i += 200) {
+    await supabaseAdmin.from('program_catalog').update({ last_seen_at: nowIso }).in('id', seenAgain.slice(i, i + 200));
+  }
 
-  // 6. Expire: past events, passed deadlines, scraped items not seen for a while, dead links
-  const today = nowIso.slice(0, 10);
-  await supabaseAdmin.from('program_catalog').update({ is_active: false, updated_at: nowIso }).lt('event_date', today).eq('is_active', true);
-  await supabaseAdmin
-    .from('program_catalog')
-    .update({ is_active: false, updated_at: nowIso })
-    .lt('registration_deadline', today)
-    .is('event_date', null)
-    .eq('is_active', true);
-  const ttl = new Date(Date.now() - (settings.scraped_ttl_days || 21) * 86_400_000).toISOString();
-  await supabaseAdmin
-    .from('program_catalog')
-    .update({ is_active: false, updated_at: nowIso })
-    .eq('source', 'scraped')
-    .eq('is_active', true)
-    .lt('last_seen_at', ttl);
+  // 6. Status: past events / deadlines → expired; not confirmed in its window → needs_check
+  const lifecycle = await applyLifecycle(settings.catalog_fresh_days).catch((e) => {
+    errors.push(`lifecycle: ${(e as Error).message}`);
+    return null;
+  });
 
   const recheck =
     Date.now() - startedAt < RECHECK_IF_ELAPSED_UNDER_MS
@@ -1093,16 +1248,20 @@ export async function runWeeklyScrape(onlyType?: CatalogType) {
       : null;
 
   const result = {
-    type: onlyType || 'all',
+    type: label,
     provider: provider || 'none',
     curator: llmUsed ? 'deepseek' : 'heuristic',
     queries: tasks.length,
     rawResults: seen.size,
+    skippedKnown,
+    seenAgain: seenAgain.length,
     candidates: candidateCount,
     kept: unique.length,
     inserted: toInsert.length,
     refreshed: existingByUrl.size,
+    revived,
     rejected,
+    lifecycle,
     recheck,
     errors: errors.slice(0, 10),
     durationMs: Date.now() - startedAt,

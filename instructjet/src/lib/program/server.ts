@@ -13,7 +13,8 @@ export interface ProgramSettings {
   lesson_every_days: number;
   digest_every_days: number;
   top_k: number;
-  scraped_ttl_days: number;
+  scraped_ttl_days: number; // legacy, replaced by catalog_fresh_days
+  catalog_fresh_days?: unknown; // partial FreshDays overrides; read with mergeFreshDays
   extra_queries: string[];
   last_daily_run_at: string | null;
   last_scrape_at: string | null;

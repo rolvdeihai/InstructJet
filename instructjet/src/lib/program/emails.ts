@@ -48,6 +48,10 @@ const COPY = {
     hi: (n: string) => `Hi ${n},`,
     welcomeTitle: 'Welcome to the Business Support Program',
     welcomeBody: 'Over the next months you will get leadership lessons, hand-picked events, investor opportunities, free certified courses and communities matched to your business, right here in your inbox.',
+    spamNote: 'Did this land in Spam or Promotions? Please mark it as "Not spam" or move it to your Primary inbox, so your lessons, weekly picks and our replies to your requests reach you.',
+    askTitle: 'Need anything? Just ask',
+    askBody: 'A helper or worker, investors, a website, marketing, permits, a 1:1 call, anything at all. Tell us what you need and we will take care of it or find someone who can.',
+    askCta: 'Ask us for anything',
     completeProfile: 'Tell us about your business so we can match opportunities to you',
     completeProfileCta: 'Complete your business profile',
     discordTitle: 'Join the InstructJet Discord community',
@@ -73,6 +77,10 @@ const COPY = {
     hi: (n: string) => `Halo ${n},`,
     welcomeTitle: 'Selamat datang di Business Support Program',
     welcomeBody: 'Selama beberapa bulan ke depan Anda akan menerima pelajaran kepemimpinan, acara pilihan, peluang investor, kursus bersertifikat gratis, dan komunitas yang cocok dengan bisnis Anda, langsung di inbox Anda.',
+    spamNote: 'Email ini masuk ke Spam atau Promosi? Tandai sebagai "Bukan spam" atau pindahkan ke kotak masuk Utama, supaya pelajaran, pilihan mingguan, dan balasan kami untuk permintaan Anda sampai ke Anda.',
+    askTitle: 'Butuh apa saja? Tinggal minta',
+    askBody: 'Relawan atau pekerja, investor, website, pemasaran, perizinan, konsultasi 1:1, apa pun. Ceritakan kebutuhan Anda, kami yang urus atau carikan orang yang bisa.',
+    askCta: 'Minta bantuan apa saja',
     completeProfile: 'Ceritakan tentang bisnis Anda agar kami bisa mencocokkan peluang yang tepat',
     completeProfileCta: 'Lengkapi profil bisnis Anda',
     discordTitle: 'Gabung komunitas Discord InstructJet',
@@ -127,7 +135,7 @@ export function buildParticipantEmail(
   const t = COPY[lang];
   const name = p.users?.full_name?.split(' ')[0] || p.profile?.business_name || 'there';
   const base = appUrl();
-  const infoUrl = `${base}/leadership-info`;
+  const infoUrl = `${base}/business-support`;
   const unsubUrl = `${base}/api/program/unsubscribe?token=${p.unsubscribe_token}`;
 
   const first = p.emails_sent === 0;
@@ -143,8 +151,14 @@ export function buildParticipantEmail(
   const text: string[] = [t.hi(name), ''];
 
   if (first) {
-    blocks.push(section(t.welcomeTitle, `<p style="margin:0 0 12px;color:#334155;line-height:1.6">${esc(t.welcomeBody)}</p>`));
-    text.push(t.welcomeTitle, t.welcomeBody, '');
+    blocks.push(
+      section(
+        t.welcomeTitle,
+        `<p style="margin:0 0 12px;color:#334155;line-height:1.6">${esc(t.welcomeBody)}</p><p style="margin:0 0 12px;padding:12px 14px;background:#fffbeb;border-radius:10px;color:#92400e;font-size:14px;line-height:1.5">${esc(t.spamNote)}</p>`
+      )
+    );
+    blocks.push(section(t.askTitle, `<p style="margin:0 0 12px;color:#334155;line-height:1.6">${esc(t.askBody)}</p><p style="margin:0">${button(`${infoUrl}?tab=ask`, t.askCta, '#0f172a')}</p>`));
+    text.push(t.welcomeTitle, t.welcomeBody, '', t.spamNote, '', t.askTitle, t.askBody, `${infoUrl}?tab=ask`, '');
   }
   if (!isProfileComplete(p.profile)) {
     blocks.push(section(t.completeProfile, `<p style="margin:0">${button(infoUrl, t.completeProfileCta)}</p>`));

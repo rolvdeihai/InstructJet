@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { dbError, requireAdmin } from '@/lib/admin';
 import { getDecisionMessages } from '@/lib/program/server';
-import { DEFAULT_DECISION_MESSAGE, mergeDecisionMessages } from '@/lib/program/requests';
+import { DEFAULT_DECISION_MESSAGE, mergeDecisionMessages, REQUEST_TYPES } from '@/lib/program/requests';
 
 export async function GET() {
   const admin = await requireAdmin();
@@ -23,7 +23,7 @@ export async function PUT(req: NextRequest) {
   const merged = mergeDecisionMessages(body.messages);
   // Store only what differs from the built-ins, so improving the built-in text later still reaches untouched messages
   const toSave: Record<string, Record<string, string>> = {};
-  for (const t of ['helper', 'funding'] as const) {
+  for (const t of REQUEST_TYPES) {
     for (const d of ['approved', 'rejected'] as const) {
       const v = merged[t][d].trim().slice(0, 5000);
       if (v !== DEFAULT_DECISION_MESSAGE[t][d]) (toSave[t] ||= {})[d] = v;

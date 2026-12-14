@@ -23,7 +23,7 @@
    without it), `GAS_OTP_URL` (emails go through the Apps Script `send_email` action),
    `PADDLE_API_KEY`, `PADDLE_ENVIRONMENT`, `NEXT_PUBLIC_APP_URL`.
 4. **Paddle**: the program price must exist in the same environment as `PADDLE_ENVIRONMENT`
-   (a production price will not load in sandbox). The `/leadership` page reads the amount
+   (a production price will not load in sandbox). The `/business-program` page reads the amount
    and billing interval from Paddle, cached for 1 hour.
 5. **Google Apps Script**: follow the header of `google-apps-script/program-triggers.gs`.
    Daily emails at 08:00, catalog scrape every Sunday at 20:00 (script time zone).
@@ -32,7 +32,7 @@
 
 ## How it works
 
-- **Who sees the subscribe button**: `/leadership` in English for visitors outside Indonesia
+- **Who sees the subscribe button**: `/business-program` in English for visitors outside Indonesia
   (Vercel `x-vercel-ip-country`). Indonesian visitors and `?lang=id` keep the Rp150.000
   application form. Enroll those participants manually in Admin → Program participants
   (this also grants Premium for 3 months).
@@ -40,10 +40,10 @@
   The Paddle webhook (`subscription.created`) recognises the program price, sets
   `plan_tier = 'premium'` (monthly tokens and every Premium feature) and
   `subscription_plan = 'business_program'`, and creates the `program_participants` row.
-  Checkout returns to `/leadership-info?welcome=1`, which waits for the webhook.
-- **/leadership-info**: business profile (drives matching), capstone (opens 90 days after
+  Checkout returns to `/business-support?welcome=1`, which waits for the webhook.
+- **/business-support** (sections via `?tab=`, also listed in the app sidebar; `/leadership` and `/leadership-info` redirect to the new URLs): business profile (drives matching), capstone (opens 90 days after
   `subscribed_at` or when the admin unlocks it), Discord link and email opt-out.
-- **Help requests** (`/leadership-info?tab=requests`, migration
+- **Help requests** (`/business-support?tab=helpers|investment|ask`, migration
   `20261119000000_program_requests.sql`): active participants request a **helper / worker**
   (toggle; role, what they need help with, skills, commitment, work mode, wage range +
   currency + period, or *Volunteer / unpaid*, start date) or **funding / investment** (type, amount, use of funds,
@@ -83,12 +83,26 @@
      items, anything not aimed at business owners, and quality < 3 are dropped.
   5. *Store*: `url` is the registration/join link, `source_url` the page it was found on, plus
      `quality_score`, `registration_deadline`, `verified_at`, `verification_notes` (shown in
-     Admin → Catalog). Every run also re-checks up to 15 active items not checked in 6 days and
-     deactivates scraped ones whose link died or whose event ended (manual items only get a note).
-  `last_scrape_result.rejected` counts why candidates were dropped. Past events, passed
-  deadlines and scraped items not seen for `scraped_ttl_days` are deactivated. Items you
-  deactivate stay deactivated even if they are found again. Matching ranks quality 4–5 items
-  above quality 3 ones.
+     Admin → Catalog). Search results already held as fresh and checked this week skip
+     verification and only count as "seen again".
+  6. *Status*: every item has a `status` (`is_active` mirrors `status = 'fresh'`; only fresh
+     items are emailed):
+     - `fresh`: confirmed recently.
+     - `needs_check`: a scraped item not confirmed within its type's freshness window
+       (`program_settings.catalog_fresh_days`, editable in Overview; defaults: networking 30,
+       investor 45, courses 90, courses from official providers like Google/Microsoft/HubSpot/
+       Cisco/IBM/AWS 180, communities 60, other 45 days), or a manual item whose link died.
+       Kept, not sent; listed in Admin → Catalog → Needs check. **Renew** sets it fresh and
+       restarts the window. If the weekly search finds it again with a still-valid date it
+       becomes fresh by itself.
+     - `expired`: event date or deadline passed, event ended/cancelled, or a scraped item's
+       link/invite is confirmed dead. Kept so the URL is not re-added.
+     - `hidden`: turned off by the admin; never revived automatically.
+     "Confirmed" means found again by search or passing a live re-check (up to 15 fresh items
+     per call not checked in 6 days). Low-quality and off-topic candidates are never stored.
+  `last_scrape_result.rejected` counts why candidates were dropped. Matching ranks quality
+  4–5 items above quality 3 ones. The Apps Script splits each type into parts
+  (`?type=course&part=1&parts=2`) over two triggers so every request stays under 60 s.
 
 - **Premium expiry for manual grants**: every daily run downgrades users who have
   `plan_tier = 'premium'`, no `subscription_id` and a `current_period_end` in the past

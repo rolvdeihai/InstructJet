@@ -2,6 +2,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { FRESH_DAYS_LABELS, type FreshDays } from '@/lib/program/config';
 import { api, Badge, btn, FieldRow, fmtDate, inputCls, type Toast } from './ui';
 
 interface Settings {
@@ -11,7 +12,7 @@ interface Settings {
   lesson_every_days: number;
   digest_every_days: number;
   top_k: number;
-  scraped_ttl_days: number;
+  catalog_fresh_days: FreshDays;
   extra_queries: string[];
   last_daily_run_at: string | null;
   last_scrape_at: string | null;
@@ -30,7 +31,8 @@ const STAT_LABELS: Record<string, string> = {
   admins: 'Admins',
   activeParticipants: 'Active participants',
   allParticipants: 'All participants',
-  catalogActive: 'Active catalog items',
+  catalogActive: 'Fresh catalog items',
+  catalogNeedsCheck: 'Catalog items to review',
   lessons: 'Active lessons',
   claims: 'Pending Cowork claims',
 };
@@ -58,7 +60,8 @@ export default function OverviewTab({ toast }: { toast: Toast }) {
     if (!form) return;
     setBusy('save');
     try {
-      await api('/api/admin/email', { method: 'PUT', json: { ...form, extra_queries: form.extra_queries } });
+      const { last_daily_run_at: _d, last_scrape_at: _s, last_scrape_result: _r, ...editable } = form;
+      await api('/api/admin/email', { method: 'PUT', json: editable });
       toast('success', 'Settings saved');
       load();
     } catch (e) {
@@ -133,6 +136,8 @@ export default function OverviewTab({ toast }: { toast: Toast }) {
                 {form.last_scrape_result.type && form.last_scrape_result.type !== 'all' ? `${form.last_scrape_result.type} · ` : ''}
                 {form.last_scrape_result.provider} · {form.last_scrape_result.queries} queries · {form.last_scrape_result.inserted} new ·{' '}
                 {form.last_scrape_result.refreshed} refreshed
+                {form.last_scrape_result.revived ? ` · ${form.last_scrape_result.revived} back to fresh` : ''}
+                {form.last_scrape_result.seenAgain ? ` · ${form.last_scrape_result.seenAgain} seen again` : ''}
                 {form.last_scrape_result.errors?.length > 0 && (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-red-600">{form.last_scrape_result.errors.length} errors</summary>
@@ -176,9 +181,27 @@ export default function OverviewTab({ toast }: { toast: Toast }) {
           <FieldRow label="Picks per email (top k)">
             <input type="number" min={1} max={15} className={inputCls} value={form.top_k} onChange={num('top_k')} />
           </FieldRow>
-          <FieldRow label="Deactivate scraped items not seen for N days">
-            <input type="number" min={7} max={120} className={inputCls} value={form.scraped_ttl_days} onChange={num('scraped_ttl_days')} />
-          </FieldRow>
+          <div className="sm:col-span-2 lg:col-span-3">
+            <div className="text-sm font-medium text-gray-700">Catalog freshness (days)</div>
+            <p className="text-xs text-gray-500">
+              A scraped item stays Fresh for this long after the weekly search last found it or a live re-check passed. After that
+              it moves to <b>Needs check</b> in the Catalog tab (not sent, not deleted). Events still expire on their date.
+            </p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-3">
+              {(Object.keys(FRESH_DAYS_LABELS) as (keyof FreshDays)[]).map((k) => (
+                <FieldRow key={k} label={FRESH_DAYS_LABELS[k]}>
+                  <input
+                    type="number"
+                    min={7}
+                    max={365}
+                    className={inputCls}
+                    value={form.catalog_fresh_days[k]}
+                    onChange={(e) => setForm({ ...form, catalog_fresh_days: { ...form.catalog_fresh_days, [k]: Number(e.target.value) } })}
+                  />
+                </FieldRow>
+              ))}
+            </div>
+          </div>
           <div className="sm:col-span-2">
             <FieldRow label="Extra search queries (one per line)" hint="Optional prefix with a type, e.g. “investor_event: angel investor pitch night Jakarta”">
               <textarea

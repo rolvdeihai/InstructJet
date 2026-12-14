@@ -6,50 +6,39 @@ import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { startSubscriptionCheckout, type CheckoutPlan } from '@/lib/paddle-checkout';
+import { LEADERSHIP_COPY } from '@/lib/leadership-copy';
+import type { ProgramCheckout } from '@/lib/program/config';
+
+const CHECK_PATH = 'M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z';
+// Same list as the program page, so both pages promise the same thing
+const PROGRAM_ITEMS = LEADERSHIP_COPY.en.pricing.items;
 
 export default function PricingPage() {
   const { user, loading: authLoading } = useAuth();
   const [mounted, setMounted] = useState(false);
-  const [checkoutLoading, setCheckoutLoading] = useState<'subscription' | 'token' | null>(null);
+  const [checkoutLoading, setCheckoutLoading] = useState<'subscription' | 'program' | 'token' | null>(null);
+  const [checkoutError, setCheckoutError] = useState<{ plan: CheckoutPlan; text: string } | null>(null);
+  const [programPrice, setProgramPrice] = useState<ProgramCheckout | null>(null);
 
   useEffect(() => {
     setMounted(true);
+    fetch('/api/program/price')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => p && setProgramPrice(p))
+      .catch(() => {});
   }, []);
 
-  // Paddle checkout handlers
-  const handleSubscription = async () => {
+  // Each plan's checkout opens in place on this page, for that plan only
+  const subscribe = async (plan: CheckoutPlan) => {
     if (!user) return;
-    setCheckoutLoading('subscription');
-    try {
-      const res = await fetch('/api/paddle/create-subscription', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          priceId: process.env.NEXT_PUBLIC_PADDLE_SUBSCRIPTION_PRICE_ID 
-        }),
-      });
-
-      // 👇 Handle 401 Unauthorized
-      if (res.status === 401) {
-        // Optionally sign out the user (if you have a logout function)
-        // await logout(); 
-        window.location.href = '/login';
-        return;
-      }
-
-      const data = await res.json();
-      if (data.checkout_url) {
-        window.location.href = data.checkout_url;
-      } else {
-        throw new Error('No checkout URL returned');
-      }
-    } catch (error) {
-      alert('Failed to start subscription. Please try again.');
-      console.error(error);
-    } finally {
-      setCheckoutLoading(null);
-    }
+    setCheckoutLoading(plan === 'premium' ? 'subscription' : 'program');
+    setCheckoutError(null);
+    const err = await startSubscriptionCheckout(plan, { loginNext: '/pricing' });
+    if (err) setCheckoutError({ plan, text: err });
+    setCheckoutLoading(null);
   };
+  const handleSubscription = () => subscribe('premium');
 
   const handleTokenPurchase = async () => {
     if (!user) return;
@@ -113,8 +102,8 @@ export default function PricingPage() {
 
         {/* Pricing Cards */}
         <section className="py-16 px-6 bg-white">
-          <div className="max-w-4xl mx-auto">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          <div className="max-w-6xl mx-auto">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
               {/* Free Plan */}
               <div className="bg-gray-50 rounded-2xl p-8 shadow-md transition-transform hover:scale-105">
                 <h3 className="text-2xl font-bold text-gray-900 mb-2">Free</h3>
@@ -229,7 +218,7 @@ export default function PricingPage() {
                       disabled={checkoutLoading === 'subscription'}
                       className="w-full bg-primary-600 text-white py-3 rounded-xl font-bold hover:bg-primary-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {checkoutLoading === 'subscription' ? 'Redirecting...' : 'Subscribe Now'}
+                      {checkoutLoading === 'subscription' ? 'Opening checkout...' : 'Subscribe Now'}
                     </button>
                   )
                 ) : (
@@ -237,6 +226,60 @@ export default function PricingPage() {
                     Sign up to subscribe
                   </Link>
                 )}
+                {checkoutError?.plan === 'premium' && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{checkoutError.text}</p>}
+              </div>
+
+              {/* Business Support Program */}
+              <div className="relative flex flex-col rounded-2xl bg-slate-950 p-8 text-white shadow-lg transition-transform hover:scale-105 md:col-span-2 lg:col-span-1">
+                <div className="absolute -top-4 left-1/2 -translate-x-1/2 rounded-full bg-amber-300 px-4 py-1 text-sm font-bold text-slate-950 shadow-md">
+                  For business owners
+                </div>
+                <h3 className="mb-1 text-2xl font-bold">Business Support</h3>
+                <p className="text-sm text-slate-400">People, investors and hands-on help to grow your business</p>
+                <div className="mt-4 mb-4">
+                  <span className="text-4xl font-bold">{programPrice?.priceLabel ?? '…'}</span>
+                  {programPrice?.intervalLabel && <span className="text-lg font-normal text-slate-400">{programPrice.intervalLabel}</span>}
+                </div>
+                <ul className="mb-6 space-y-2.5">
+                  {PROGRAM_ITEMS.map((item) => (
+                    <li key={item} className="flex items-start text-sm text-slate-200">
+                      <svg className="mr-2 mt-0.5 h-4 w-4 shrink-0 text-amber-300" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d={CHECK_PATH} clipRule="evenodd" />
+                      </svg>
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto space-y-3">
+                  {authLoading ? (
+                    <div className="py-3 text-center">Loading...</div>
+                  ) : user?.subscription_plan === 'business_program' ? (
+                    <Link href="/business-support" className="block rounded-xl bg-amber-300 py-3 text-center font-bold text-slate-950 transition hover:bg-amber-200">
+                      Go to Business Support
+                    </Link>
+                  ) : user ? (
+                    <button
+                      onClick={() => subscribe('business_program')}
+                      disabled={checkoutLoading === 'program'}
+                      className="w-full rounded-xl bg-amber-300 py-3 font-bold text-slate-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {checkoutLoading === 'program' ? 'Opening checkout...' : 'Join the program'}
+                    </button>
+                  ) : (
+                    <Link
+                      href={'/signup?next=' + encodeURIComponent('/pricing')}
+                      className="block rounded-xl bg-amber-300 py-3 text-center font-bold text-slate-950 transition hover:bg-amber-200"
+                    >
+                      Sign up to join
+                    </Link>
+                  )}
+                  {checkoutError?.plan === 'business_program' && (
+                    <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{checkoutError.text}</p>
+                  )}
+                  <Link href="/business-program" className="block text-center text-sm font-medium text-slate-300 underline underline-offset-2 hover:text-white">
+                    See everything in the program
+                  </Link>
+                </div>
               </div>
             </div>
 
@@ -298,6 +341,14 @@ export default function PricingPage() {
                 <div>
                   <h4 className="font-semibold text-gray-900">What happens to my tokens if I downgrade?</h4>
                   <p className="text-gray-600">Subscription tokens reset monthly based on your plan. Any unused package tokens remain.</p>
+                </div>
+                <div>
+                  <h4 className="font-semibold text-gray-900">What is the difference between Premium and Business Support?</h4>
+                  <p className="text-gray-600">
+                    Premium is the InstructJet app: more tokens, unlimited guides and better AI. Business Support is a program for business owners: we
+                    find you helpers and investors, send events and courses matched to your business, and help with whatever you need. It includes
+                    Premium, so you never need both.
+                  </p>
                 </div>
                 <div>
                   <h4 className="font-semibold text-gray-900">Do you offer refunds?</h4>

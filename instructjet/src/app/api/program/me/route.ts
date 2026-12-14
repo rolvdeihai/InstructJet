@@ -55,9 +55,18 @@ export async function GET() {
   const participant = await getParticipantByUserId(user.id);
   if (!participant) return NextResponse.json({ participant: null });
 
-  const [{ data: capstone }, settings] = await Promise.all([
+  const [{ data: capstone }, settings, { data: lastEmail }] = await Promise.all([
     supabaseAdmin.from('program_capstones').select('*').eq('participant_id', participant.id).maybeSingle(),
     getProgramSettings(),
+    // Shown in the email tutorial: "search your inbox for this subject"
+    supabaseAdmin
+      .from('program_email_log')
+      .select('subject, sent_at')
+      .eq('participant_id', participant.id)
+      .eq('status', 'sent')
+      .order('sent_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
 
   return NextResponse.json({
@@ -74,6 +83,8 @@ export async function GET() {
     capstoneUnlocked: isCapstoneUnlocked(participant),
     capstoneUnlockAt: capstoneUnlockDate(participant.subscribed_at).toISOString(),
     discordUrl: settings.discord_url,
+    lastEmail: lastEmail || null,
+    emailSchedule: { lessonEveryDays: settings.lesson_every_days || 1, digestEveryDays: settings.digest_every_days || 7, paused: !!settings.paused },
   });
 }
 

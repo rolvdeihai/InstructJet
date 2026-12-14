@@ -17,6 +17,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { LEADERSHIP_COPY, type LeadershipCopy, type LeadershipLocale } from '@/lib/leadership-copy';
 import type { ProgramCheckout } from '@/lib/program/config';
+import { startSubscriptionCheckout } from '@/lib/paddle-checkout';
 
 /* ─── Programme constants (edit here) ───────────────────────────── */
 const PRICE = 150_000;
@@ -96,7 +97,7 @@ function PrimaryCTA({ label, className = '' }: { label: string; className?: stri
 const SUBSCRIBE_COPY = {
   cta: 'Join the program',
   subscribe: 'Subscribe & join',
-  redirecting: 'Redirecting to checkout…',
+  redirecting: 'Opening checkout…',
   signup: 'Create an account to join',
   already: 'Go to your program page',
   perks: 'Includes InstructJet Premium with monthly tokens',
@@ -104,7 +105,7 @@ const SUBSCRIBE_COPY = {
   failed: 'Could not start checkout. Please try again.',
 };
 
-const RETURN_TO = encodeURIComponent('/leadership#pricing');
+const RETURN_TO = encodeURIComponent('/business-program#pricing');
 
 // Copy that talks about "apply first, pay Rp150.000 after a fit call" does not
 // apply when visitors can subscribe directly.
@@ -175,37 +176,20 @@ function SubscribeButton({ className = '' }: { className?: string }) {
   }
   if (user?.subscription_plan === 'business_program') {
     return (
-      <a href="/leadership-info" className={base}>
+      <a href="/business-support" className={base}>
         {SUBSCRIBE_COPY.already}
         <ArrowRightIcon className="h-4 w-4" />
       </a>
     );
   }
 
+  // Opens the Paddle overlay right here on the program page (never via /pricing)
   const start = async () => {
     setBusy(true);
     setError('');
-    try {
-      const res = await fetch('/api/paddle/create-subscription', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: 'business_program' }),
-      });
-      if (res.status === 401) {
-        window.location.href = '/login?next=' + RETURN_TO;
-        return;
-      }
-      const data = await res.json();
-      if (data.redirect) {
-        window.location.href = data.redirect;
-        return;
-      }
-      if (!data.checkout_url) throw new Error(data.error || SUBSCRIBE_COPY.failed);
-      window.location.href = data.checkout_url;
-    } catch (e) {
-      setError((e as Error).message || SUBSCRIBE_COPY.failed);
-      setBusy(false);
-    }
+    const err = await startSubscriptionCheckout('business_program', { loginNext: decodeURIComponent(RETURN_TO) });
+    if (err) setError(err);
+    setBusy(false);
   };
 
   return (

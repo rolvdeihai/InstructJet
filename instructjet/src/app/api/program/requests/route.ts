@@ -1,18 +1,22 @@
 // app/api/program/requests/route.ts
 //
 // GET                                   the participant's own help requests
-// POST  { type: 'helper'|'funding', details }   create one (admins are emailed)
+// POST  { type: 'helper'|'funding'|'other', details }   create one (admins are emailed)
 // PATCH { id, action: 'withdraw' }      withdraw a pending request
 import { after, NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/session';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getParticipantByUserId } from '@/lib/program/server';
-import { notifyAdminsOfRequest } from '@/lib/program/request-emails';
+import { notifyAdminsOfRequest, sendRequestReceivedEmail } from '@/lib/program/request-emails';
 import {
   COMMITMENTS,
+  CONTACT_METHODS,
   CURRENCIES,
   FUNDING_TYPES,
+  OTHER_TOPICS,
+  REQUEST_TYPES,
   UNPAID,
+  URGENCIES,
   WAGE_PERIODS,
   WORK_MODES,
   type RequestType,
@@ -27,10 +31,27 @@ const url = (v: unknown) => {
   if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = `https://${u}`;
   return /^https?:\/\/[^\s]+$/i.test(u) ? u : '';
 };
-const MAX_PENDING = 5;
+// Pending requests per type. "Anything else" is generous: we never want to stop people asking.
+const MAX_PENDING: Record<RequestType, number> = { helper: 5, funding: 5, other: 15 };
 
 function sanitize(type: RequestType, d: any): { details: Record<string, string>; error?: string } {
   d = d && typeof d === 'object' ? d : {};
+  if (type === 'other') {
+    const details = {
+      kind: d.kind === 'suggestion' ? 'suggestion' : 'help',
+      topic: oneOf(d.topic, OTHER_TOPICS),
+      subject: str(d.subject, 150),
+      message: str(d.message, 4000),
+      tried: str(d.tried, 2000),
+      urgency: oneOf(d.urgency, URGENCIES),
+      contact_method: oneOf(d.contact_method, CONTACT_METHODS),
+      notes: str(d.notes, 2000),
+    };
+    if (details.message.length < 10) {
+      return { details, error: details.kind === 'suggestion' ? 'Tell us your suggestion in a sentence or two.' : 'Tell us what you need in a sentence or two.' };
+    }
+    return { details };
+  }
   if (type === 'helper') {
     const details = {
       kind: d.kind === 'worker' ? 'worker' : 'helper',
@@ -98,7 +119,7 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
   const type = body.type as RequestType;
-  if (type !== 'helper' && type !== 'funding') return NextResponse.json({ error: 'Invalid request type' }, { status: 400 });
+  if (!REQUEST_TYPES.includes(type)) return NextResponse.json({ error: 'Invalid request type' }, { status: 400 });
 
   const { details, error: invalid } = sanitize(type, body.details);
   if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
@@ -107,9 +128,13 @@ export async function POST(req: NextRequest) {
     .from('program_requests')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', user.id)
+    .eq('type', type)
     .eq('status', 'pending');
-  if ((count || 0) >= MAX_PENDING) {
-    return NextResponse.json({ error: `You already have ${MAX_PENDING} requests waiting for review. Please wait for a decision first.` }, { status: 429 });
+  if ((count || 0) >= MAX_PENDING[type]) {
+    return NextResponse.json(
+      { error: `You already have ${MAX_PENDING[type]} of these waiting for us. We are working through them; you will hear from us by email very soon.` },
+      { status: 429 }
+    );
   }
 
   const { data: row, error } = await supabaseAdmin
@@ -121,15 +146,10 @@ export async function POST(req: NextRequest) {
 
   // Email admins after responding so the participant is not kept waiting
   after(async () => {
-    try {
-      await notifyAdminsOfRequest(row, {
-        email: user.email,
-        full_name: user.full_name ?? null,
-        business_name: participant.profile?.business_name,
-      });
-    } catch (e) {
-      console.error('[requests] admin notification failed:', e);
-    }
+    const who = { email: user.email, full_name: user.full_name ?? null, business_name: participant.profile?.business_name };
+    const [admins, receipt] = await Promise.allSettled([notifyAdminsOfRequest(row, who), sendRequestReceivedEmail(row, who)]);
+    if (admins.status === 'rejected') console.error('[requests] admin notification failed:', admins.reason);
+    if (receipt.status === 'rejected') console.error('[requests] receipt email failed:', receipt.reason);
   });
 
   return NextResponse.json({ success: true, request: row });

@@ -7,7 +7,7 @@
 export const PROGRAM_PRICE_ID =
   process.env.NEXT_PUBLIC_PADDLE_PROGRAM_PRICE_ID?.trim() || 'pri_01m6v3kbz7jbtpvnxjnjbvbybr';
 
-/** Program price as shown on /leadership (null = Indonesian application flow). */
+/** Program price as shown on /business-program (null = Indonesian application flow). */
 export interface ProgramCheckout {
   priceLabel: string | null; // e.g. "$29"
   intervalLabel: string | null; // e.g. "/month"
@@ -49,6 +49,82 @@ export const CATALOG_TYPES = [
 ] as const;
 export type CatalogType = (typeof CATALOG_TYPES)[number]['value'];
 export const CATALOG_TYPE_VALUES = CATALOG_TYPES.map((t) => t.value) as string[];
+
+/**
+ * Lifecycle of a catalog item. Only `fresh` items are sent (is_active mirrors it).
+ *   fresh        confirmed recently: sent in emails
+ *   needs_check  freshness window ran out or the link looks broken: kept for the
+ *                admin to review and renew; goes back to fresh by itself when
+ *                the weekly search finds it again with a valid date
+ *   expired      the event is over, the deadline passed, or the link/invite is
+ *                confirmed dead. Kept so the scraper does not re-add it
+ *   hidden       switched off by the admin: never revived automatically
+ */
+export const CATALOG_STATUSES = [
+  { value: 'fresh', label: 'Fresh' },
+  { value: 'needs_check', label: 'Needs check' },
+  { value: 'expired', label: 'Expired' },
+  { value: 'hidden', label: 'Hidden' },
+] as const;
+export type CatalogStatus = (typeof CATALOG_STATUSES)[number]['value'];
+export const CATALOG_STATUS_VALUES = CATALOG_STATUSES.map((s) => s.value) as string[];
+
+/** Columns to write when an item changes status; is_active mirrors `fresh`. */
+export function statusFields(status: CatalogStatus, reason: string | null, nowIso = new Date().toISOString()) {
+  return { status, is_active: status === 'fresh', status_reason: reason, status_changed_at: nowIso, updated_at: nowIso };
+}
+
+/** Days an item stays fresh after it was last confirmed (found by search or re-checked live). */
+export type FreshDays = Record<CatalogType | 'trusted_course', number>;
+export const DEFAULT_FRESH_DAYS: FreshDays = {
+  networking_event: 30,
+  investor_event: 45,
+  course: 90,
+  trusted_course: 180, // courses from the official certifying providers below
+  community: 60,
+  other: 45,
+};
+export const FRESH_DAYS_LABELS: Record<keyof FreshDays, string> = {
+  networking_event: 'Networking events',
+  investor_event: 'Investor events / programs',
+  course: 'Courses',
+  trusted_course: 'Courses from official providers',
+  community: 'Communities',
+  other: 'Other',
+};
+
+/** Providers that issue their own certificates and keep course pages for years. */
+export const TRUSTED_COURSE_HOSTS = [
+  'academy.hubspot.com', 'skillshop.withgoogle.com', 'grow.google', 'learn.microsoft.com', 'netacad.com',
+  'skillsbuild.org', 'skillbuilder.aws', 'cloudskillsboost.google', 'trailhead.salesforce.com',
+  'open.edu', 'saylor.org', 'cognitiveclass.ai', 'kaggle.com', 'freecodecamp.org', 'semrush.com',
+];
+
+export function isTrustedCourse(url: string) {
+  let h = '';
+  try {
+    h = new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return false;
+  }
+  return TRUSTED_COURSE_HOSTS.some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+export function mergeFreshDays(v: unknown): FreshDays {
+  const out = { ...DEFAULT_FRESH_DAYS };
+  if (v && typeof v === 'object') {
+    for (const k of Object.keys(out) as (keyof FreshDays)[]) {
+      const n = Math.floor(Number((v as Record<string, unknown>)[k]));
+      if (Number.isFinite(n) && n >= 7 && n <= 365) out[k] = n;
+    }
+  }
+  return out;
+}
+
+export function freshDaysFor(type: string, url: string, days: FreshDays) {
+  if (type === 'course' && isTrustedCourse(url)) return days.trusted_course;
+  return days[type as CatalogType] ?? days.other;
+}
 
 export const BUSINESS_STAGES = [
   { value: 'idea', label: 'Idea / pre-launch' },

@@ -9,6 +9,7 @@ import { dbError, requireAdmin } from '@/lib/admin';
 import { getProgramSettings } from '@/lib/program/server';
 import { runDailyProgramEmails } from '@/lib/program/emails';
 import { runWeeklyScrape } from '@/lib/program/scrape';
+import { mergeFreshDays } from '@/lib/program/config';
 
 export const maxDuration = 300;
 
@@ -22,7 +23,7 @@ export async function GET() {
     return q.then((r: { count: number | null }) => r.count || 0);
   };
 
-  const [settings, logRes, users, admins, premium, activeParticipants, allParticipants, catalogActive, lessons, claims] =
+  const [settings, logRes, users, admins, premium, activeParticipants, allParticipants, catalogActive, catalogNeedsCheck, lessons, claims] =
     await Promise.all([
       getProgramSettings(),
       supabaseAdmin
@@ -36,14 +37,15 @@ export async function GET() {
       count('program_participants', (q) => q.eq('status', 'active')),
       count('program_participants'),
       count('program_catalog', (q) => q.eq('is_active', true)),
+      count('program_catalog', (q) => q.eq('status', 'needs_check')),
       count('program_lessons', (q) => q.eq('is_active', true)),
       count('program_capstones', (q) => q.eq('status', 'claimed')),
     ]);
 
   return NextResponse.json({
-    settings,
     log: logRes.data || [],
-    stats: { users, admins, premium, activeParticipants, allParticipants, catalogActive, lessons, claims },
+    settings: { ...settings, catalog_fresh_days: mergeFreshDays(settings.catalog_fresh_days) },
+    stats: { users, admins, premium, activeParticipants, allParticipants, catalogActive, catalogNeedsCheck, lessons, claims },
   });
 }
 
@@ -75,6 +77,7 @@ export async function PUT(req: NextRequest) {
   int('digest_every_days', 1, 30);
   int('top_k', 1, 15);
   int('scraped_ttl_days', 7, 120);
+  if (body.catalog_fresh_days !== undefined) update.catalog_fresh_days = mergeFreshDays(body.catalog_fresh_days);
   if (body.extra_queries !== undefined) {
     const list = Array.isArray(body.extra_queries) ? body.extra_queries : String(body.extra_queries).split('\n');
     update.extra_queries = list.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 10);

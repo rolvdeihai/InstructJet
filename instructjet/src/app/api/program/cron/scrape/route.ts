@@ -14,9 +14,13 @@ async function handle(req: NextRequest) {
   if (!isAuthorizedCron(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     // ?type=course scrapes one catalog type (keeps each call under Apps Script's 60s fetch limit)
-    const type = req.nextUrl.searchParams.get('type');
+    const sp = req.nextUrl.searchParams;
+    const type = sp.get('type');
     if (type && !CATALOG_TYPE_VALUES.includes(type)) return NextResponse.json({ error: 'Invalid type' }, { status: 400 });
-    const result = await runWeeklyScrape((type as CatalogType) || undefined);
+    // ?part=1&parts=2 runs half of that type's queries (more pages verified per query)
+    const of = Math.min(Math.max(Math.floor(Number(sp.get('parts')) || 1), 1), 4);
+    const index = Math.min(Math.max(Math.floor(Number(sp.get('part')) || 1), 1), of);
+    const result = await runWeeklyScrape((type as CatalogType) || undefined, { index, of });
     console.log('[program/cron/scrape]', result);
     return NextResponse.json(result);
   } catch (e) {

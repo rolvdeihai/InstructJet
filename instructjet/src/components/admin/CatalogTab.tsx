@@ -2,7 +2,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { BUSINESS_CATEGORIES, CATALOG_TYPES } from '@/lib/program/config';
+import { BUSINESS_CATEGORIES, CATALOG_STATUSES, CATALOG_TYPES } from '@/lib/program/config';
 import { api, Badge, btn, FieldRow, fmtDate, inputCls, Modal, safeHref, type Toast } from './ui';
 
 interface Item {
@@ -27,9 +27,20 @@ interface Item {
   verification_notes?: string | null;
   source?: string;
   is_active: boolean;
+  status: string;
+  status_reason?: string | null;
+  status_changed_at?: string | null;
   last_seen_at?: string;
   created_at?: string;
 }
+
+const STATUS_TONE: Record<string, 'green' | 'gray' | 'red' | 'blue' | 'amber'> = {
+  fresh: 'green',
+  needs_check: 'amber',
+  expired: 'gray',
+  hidden: 'red',
+};
+const statusLabel = (v: string) => CATALOG_STATUSES.find((s) => s.value === v)?.label || v;
 
 const EMPTY: Item = {
   type: 'networking_event',
@@ -46,6 +57,7 @@ const EMPTY: Item = {
   is_free: true,
   certification: '',
   is_active: true,
+  status: 'fresh',
 };
 
 const typeLabel = (v: string) => CATALOG_TYPES.find((t) => t.value === v)?.label || v;
@@ -53,8 +65,9 @@ const categoryLabel = (v: string) => (v === 'general' ? 'General' : BUSINESS_CAT
 
 export default function CatalogTab({ toast }: { toast: Toast }) {
   const [items, setItems] = useState<Item[] | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [type, setType] = useState('');
-  const [active, setActive] = useState('true');
+  const [status, setStatus] = useState('fresh');
   const [source, setSource] = useState('');
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
@@ -64,21 +77,22 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
     try {
       const params = new URLSearchParams();
       if (type) params.set('type', type);
-      if (active) params.set('active', active);
+      if (status) params.set('status', status);
       if (source) params.set('source', source);
       if (search) params.set('q', search);
-      const d = await api<{ items: Item[] }>(`/api/admin/catalog?${params}`);
+      const d = await api<{ items: Item[]; counts: Record<string, number> }>(`/api/admin/catalog?${params}`);
       setItems(d.items);
+      setCounts(d.counts || {});
     } catch (e) {
       toast('error', (e as Error).message);
     }
-  }, [type, active, source, search, toast]);
+  }, [type, status, source, search, toast]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const patch = async (item: Item, fields: Partial<Item>, label: string) => {
+  const patch = async (item: Item, fields: Partial<Item> & { renew?: boolean }, label: string) => {
     try {
       await api('/api/admin/catalog', { method: 'PATCH', json: { id: item.id, ...fields } });
       toast('success', label);
@@ -89,7 +103,7 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
   };
 
   const remove = async (item: Item) => {
-    if (!window.confirm(`Delete “${item.title}”? A scraped item may be found again next week; deactivate it instead to keep it out.`)) return;
+    if (!window.confirm(`Delete “${item.title}”? A scraped item may be found again next week; hide it instead to keep it out for good.`)) return;
     try {
       await api(`/api/admin/catalog?id=${item.id}`, { method: 'DELETE' });
       toast('success', 'Deleted');
@@ -101,6 +115,29 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap gap-1 border-b border-gray-200">
+        {[...CATALOG_STATUSES, { value: '', label: 'All' }].map((s) => (
+          <button
+            key={s.value || 'all'}
+            onClick={() => setStatus(s.value)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${status === s.value ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
+          >
+            {s.label}
+            {s.value && (
+              <span className={`ml-1.5 rounded-full px-1.5 text-xs ${s.value === 'needs_check' && counts[s.value] ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600'}`}>
+                {counts[s.value] ?? 0}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      {status === 'needs_check' && (
+        <p className="text-sm text-gray-500">
+          Not sent to anyone. These were not confirmed within their freshness window, or their link looked broken. Open the link,
+          then <b>Renew</b> to send it again for another window, <b>Hide</b> to keep it out, or edit its details. Items the weekly
+          search finds again come back to Fresh on their own.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <form
           className="contents"
@@ -116,11 +153,6 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
           {CATALOG_TYPES.map((t) => (
             <option key={t.value} value={t.value}>{t.label}</option>
           ))}
-        </select>
-        <select className={`${inputCls} w-auto`} value={active} onChange={(e) => setActive(e.target.value)}>
-          <option value="true">Active</option>
-          <option value="false">Inactive</option>
-          <option value="">Active & inactive</option>
         </select>
         <select className={`${inputCls} w-auto`} value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="">Manual & scraped</option>
@@ -150,7 +182,7 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
               <tr><td colSpan={6} className="px-4 py-6 text-gray-500">No items. Add one or run the scrape from the Overview tab.</td></tr>
             )}
             {items?.map((i) => (
-              <tr key={i.id} className={i.is_active ? '' : 'opacity-60'}>
+              <tr key={i.id} className={i.status === 'fresh' || i.status === 'needs_check' ? '' : 'opacity-60'}>
                 <td className="max-w-md px-4 py-3">
                   <a href={safeHref(i.url)} target="_blank" rel="noopener noreferrer" className="font-medium text-gray-900 hover:text-primary-600">
                     {i.title}
@@ -177,14 +209,26 @@ export default function CatalogTab({ toast }: { toast: Toast }) {
                 <td className="px-4 py-3">
                   <Badge tone={i.source === 'manual' ? 'blue' : 'gray'}>{i.source}</Badge>
                   {i.quality_score != null && <div className="mt-1"><Badge tone={i.quality_score >= 4 ? 'green' : 'gray'}>quality {i.quality_score}/5</Badge></div>}
-                  {!i.is_active && <div className="mt-1"><Badge tone="red">inactive</Badge></div>}
+                  <div className="mt-1"><Badge tone={STATUS_TONE[i.status] || 'gray'}>{statusLabel(i.status)}</Badge></div>
+                  {i.status !== 'fresh' && i.status_reason && (
+                    <div className="mt-0.5 max-w-[12rem] text-xs text-gray-500" title={i.status_changed_at ? `Since ${fmtDate(i.status_changed_at)}` : undefined}>
+                      {i.status_reason}
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1">
+                    {i.status !== 'fresh' && (
+                      <button className={btn.small} title="Checked it: send it again and restart its freshness window" onClick={() => patch(i, { renew: true }, 'Renewed: fresh again')}>
+                        Renew
+                      </button>
+                    )}
                     <button className={btn.small} onClick={() => setEditing(i)}>Edit</button>
-                    <button className={btn.small} onClick={() => patch(i, { is_active: !i.is_active }, i.is_active ? 'Deactivated' : 'Activated')}>
-                      {i.is_active ? 'Deactivate' : 'Activate'}
-                    </button>
+                    {i.status !== 'hidden' && (
+                      <button className={btn.small} title="Never send it and never revive it automatically" onClick={() => patch(i, { status: 'hidden' }, 'Hidden')}>
+                        Hide
+                      </button>
+                    )}
                     <button className={btn.small} onClick={() => remove(i)}>Delete</button>
                   </div>
                 </td>
@@ -218,7 +262,10 @@ function ItemModal({ item, toast, onClose, onSaved }: { item: Item; toast: Toast
   const save = async () => {
     setSaving(true);
     try {
-      const { id, source: _s, last_seen_at: _l, created_at: _c, source_url: _su, quality_score: _q, verified_at: _v, verification_notes: _n, ...rest } = f;
+      const {
+        id, source: _s, last_seen_at: _l, created_at: _c, source_url: _su, quality_score: _q, verified_at: _v, verification_notes: _n,
+        is_active: _a, status_reason: _sr, status_changed_at: _sc, ...rest
+      } = f;
       await api('/api/admin/catalog', { method: id ? 'PATCH' : 'POST', json: { ...(id ? { id } : {}), ...rest, tags } });
       toast('success', id ? 'Item updated' : 'Item added');
       onSaved();
@@ -285,8 +332,14 @@ function ItemModal({ item, toast, onClose, onSaved }: { item: Item; toast: Toast
         <div className="flex flex-col justify-end gap-2 text-sm text-gray-700">
           <label className="flex items-center gap-2"><input type="checkbox" checked={f.is_online} onChange={(e) => setF({ ...f, is_online: e.target.checked })} /> Online</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={f.is_free} onChange={(e) => setF({ ...f, is_free: e.target.checked })} /> Free</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} /> Active (can be sent)</label>
         </div>
+        <FieldRow label="Status" hint="Only Fresh items are sent. Switching to Fresh restarts its freshness window.">
+          <select className={inputCls} value={f.status} onChange={set('status')}>
+            {CATALOG_STATUSES.map((s) => (
+              <option key={s.value} value={s.value}>{s.label}</option>
+            ))}
+          </select>
+        </FieldRow>
       </div>
       <div className="mt-5 flex justify-end gap-2">
         <button className={btn.secondary} onClick={onClose}>Cancel</button>

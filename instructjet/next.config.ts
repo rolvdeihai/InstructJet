@@ -11,6 +11,16 @@ const nextConfig: NextConfig = {
     ],
   },
 
+  // Old program URLs (emails, ads, bookmarks) keep working. Query strings
+  // (?welcome=1, ?tab=requests, ?lang=id) are passed through automatically.
+  async redirects() {
+    return [
+      { source: '/leadership', destination: '/business-program', permanent: true },
+      { source: '/leadership-info', destination: '/business-support', permanent: true },
+      { source: '/business-info', destination: '/business-support', permanent: true },
+    ];
+  },
+
   // 1. Move this to the top level (fixes the Tesseract module error)
   serverExternalPackages: ['tesseract.js'],
 

@@ -5,7 +5,7 @@
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { sendProgramEmail } from '@/lib/email-transport';
 import { appUrl, mapLimit } from './server';
-import { describeRequest, REQUEST_TYPE_LABEL, requestTitle, type RequestType } from './requests';
+import { describeRequest, REQUEST_TAB, REQUEST_TYPE_LABEL, requestTitle, type RequestType } from './requests';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const nl2br = (s: string) => esc(s).replace(/\n/g, '<br>');
@@ -64,7 +64,10 @@ export async function notifyAdminsOfRequest(req: RequestRow, who: Requester) {
   const rows = describeRequest(req.type, req.details);
   const url = `${appUrl()}/admin?tab=requests`;
   const name = who.full_name || who.email;
-  const subject = `New ${typeLabel.toLowerCase()} request from ${who.business_name || name}`;
+  const subject =
+    req.type === 'other'
+      ? `New ${req.details.kind === 'suggestion' ? 'suggestion' : 'help request'} from ${who.business_name || name}${req.details.urgency === 'Urgent' ? ' (urgent)' : ''}`
+      : `New ${typeLabel.toLowerCase()} request from ${who.business_name || name}`;
 
   const html = layout(
     'Hi admin,',
@@ -90,9 +93,15 @@ export async function sendDecisionEmail(req: RequestRow, who: Requester, decisio
   const typeLabel = REQUEST_TYPE_LABEL[req.type];
   const title = requestTitle(req.type, req.details);
   const first = who.full_name?.split(' ')[0] || who.business_name || 'there';
-  const url = `${appUrl()}/leadership-info?tab=requests`;
+  const url = `${appUrl()}/business-support?tab=${REQUEST_TAB[req.type]}`;
   const subject =
-    decision === 'approved' ? `Your ${typeLabel.toLowerCase()} request was approved` : `Update on your ${typeLabel.toLowerCase()} request`;
+    req.type === 'other'
+      ? decision === 'approved'
+        ? `We're on it: ${title}`
+        : `About your message: ${title}`
+      : decision === 'approved'
+        ? `Your ${typeLabel.toLowerCase()} request was approved`
+        : `Update on your ${typeLabel.toLowerCase()} request`;
 
   const html = layout(
     `Hi ${first},`,
@@ -113,5 +122,31 @@ ${button(url, 'View your requests')}`,
     `View your requests: ${url}`,
   ].join('\n');
 
+  return sendProgramEmail({ to: who.email, subject, htmlBody: html, textBody: text });
+}
+
+/** Tells the participant we got their request, and doubles as a check that our emails reach their inbox. */
+export async function sendRequestReceivedEmail(req: RequestRow, who: Requester) {
+  const title = requestTitle(req.type, req.details);
+  const first = who.full_name?.split(' ')[0] || who.business_name || 'there';
+  const url = `${appUrl()}/business-support?tab=${REQUEST_TAB[req.type]}`;
+  const suggestion = req.type === 'other' && req.details.kind === 'suggestion';
+  const subject = suggestion ? `Thank you for your suggestion: ${title}` : `We got your request: ${title}`;
+  const lead = suggestion
+    ? 'Thank you for telling us what you would like from the program. Every suggestion is read by our team, and many of them become things we offer.'
+    : 'We have your request and our team is on it. We will review it and email you with the next step, usually within a few days.';
+  const spam =
+    'If you found this email in Spam or Promotions, please mark it as "Not spam" (or move it to your Primary inbox) so you do not miss our reply, your weekly picks and your lessons.';
+
+  const html = layout(
+    `Hi ${first},`,
+    `<p style="margin:0 0 12px">${esc(lead)}</p>
+<p style="margin:0 0 16px;color:#64748b;font-size:14px">${esc(title)}</p>
+<p style="margin:0 0 20px;padding:12px 14px;background:#fffbeb;border-radius:10px;color:#92400e;font-size:14px">${esc(spam)}</p>
+<p style="margin:0 0 20px">Need anything else, big or small? Just ask: there is no limit on what you can ask us for.</p>
+${button(url, 'See your requests')}`,
+    'You receive this because you are in the InstructJet Business Support Program.'
+  );
+  const text = [`Hi ${first},`, '', lead, title, '', spam, '', `See your requests: ${url}`].join('\n');
   return sendProgramEmail({ to: who.email, subject, htmlBody: html, textBody: text });
 }

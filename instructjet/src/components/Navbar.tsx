@@ -67,7 +67,7 @@ export default function Navbar() {
   const navLinks = [
     { href: '/', label: 'Home', icon: HomeIcon },
     { href: '/explore', label: 'Explore', icon: GlobeAltIcon },
-    { href: '/leadership', label: 'Leadership', icon: AcademicCapIcon },
+    { href: '/business-program', label: 'Business Program', icon: AcademicCapIcon },
     { href: '/about', label: 'About', icon: InformationCircleIcon },
     { href: '/contact', label: 'Contact', icon: EnvelopeIcon },
   ];

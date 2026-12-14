@@ -39,6 +39,7 @@ const TYPE_FILTERS = [
   { value: '', label: 'All types' },
   { value: 'helper', label: 'Helper / worker' },
   { value: 'funding', label: 'Funding / investment' },
+  { value: 'other', label: 'Other help / suggestion' },
 ];
 
 const TONE: Record<RequestStatus, 'blue' | 'green' | 'red' | 'gray'> = {
@@ -117,7 +118,7 @@ export default function RequestsTab({ toast }: { toast: Toast }) {
               <Badge tone={TONE[r.status]}>{REQUEST_STATUS_LABEL[r.status]}</Badge>
             </div>
             <div className="mt-3">
-              <Badge tone={r.type === 'funding' ? 'amber' : 'purple'}>{REQUEST_TYPE_LABEL[r.type]}</Badge>
+              <Badge tone={r.type === 'funding' ? 'amber' : r.type === 'other' ? 'blue' : 'purple'}>{REQUEST_TYPE_LABEL[r.type]}</Badge>
             </div>
             <div className="mt-2 text-sm text-gray-800">{requestTitle(r.type, r.details)}</div>
             <div className="mt-2 text-xs text-gray-400">
@@ -320,7 +321,7 @@ function DefaultsModal({
           These pre-fill the message box when you approve or disapprove a request. You can still edit the message for each request before sending. Leave a
           box empty to use the built-in text.
         </p>
-        {(['helper', 'funding'] as const).map((t) => (
+        {(['helper', 'funding', 'other'] as const).map((t) => (
           <section key={t} className="space-y-3">
             <h4 className="font-semibold text-gray-900">{REQUEST_TYPE_LABEL[t]}</h4>
             {(['approved', 'rejected'] as const).map((d) => {

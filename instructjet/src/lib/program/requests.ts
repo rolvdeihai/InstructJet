@@ -1,14 +1,19 @@
 // src/lib/program/requests.ts
 //
-// Help requests from program participants: a helper / worker, or funding /
-// investment help. Shared by the client form, the APIs and the admin tab.
+// Help requests from program participants: a helper / worker, funding /
+// investment help, or anything else (other help or a suggestion for us).
+// Shared by the client form, the APIs and the admin tab.
 
-export type RequestType = 'helper' | 'funding';
+export type RequestType = 'helper' | 'funding' | 'other';
+export const REQUEST_TYPES: RequestType[] = ['helper', 'funding', 'other'];
+/** The /business-support tab where each request type lives (for links in emails). */
+export const REQUEST_TAB: Record<RequestType, string> = { helper: 'helpers', funding: 'investment', other: 'ask' };
 export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
 
 export const REQUEST_TYPE_LABEL: Record<RequestType, string> = {
   helper: 'Helper / worker',
   funding: 'Funding / investment',
+  other: 'Other help / suggestion',
 };
 
 export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
@@ -68,12 +73,56 @@ export interface FundingDetails {
   notes?: string;
 }
 
-export type RequestDetails = HelperDetails | FundingDetails;
+/* ─── Anything else: other help, or a suggestion for the program ─ */
+export const OTHER_KINDS = [
+  { value: 'help', label: 'I need help with something', hint: 'Any problem in your business. If we can’t do it ourselves, we’ll find someone who can.' },
+  { value: 'suggestion', label: 'I have a suggestion', hint: 'Support you wish we offered, something to improve, an idea for the program.' },
+] as const;
+export const OTHER_TOPICS = [
+  'Marketing & social media',
+  'Sales & finding customers',
+  'Website or online store',
+  'Branding & design',
+  'Hiring & managing people',
+  'SOPs & operations',
+  'Finance, tax & bookkeeping',
+  'Legal, permits & licences',
+  'AI & digital tools',
+  'Suppliers & partners',
+  '1:1 mentoring / consultation',
+  'Something else',
+] as const;
+export const URGENCIES = ['Whenever you can', 'Within a week', 'Within a few days', 'Urgent'] as const;
+export const CONTACT_METHODS = ['Email', 'WhatsApp', 'Discord', 'Video call'] as const;
+
+export interface OtherDetails {
+  kind?: 'help' | 'suggestion';
+  topic?: string;
+  subject?: string;
+  message?: string;
+  tried?: string;
+  urgency?: string;
+  contact_method?: string;
+  notes?: string;
+}
+
+export type RequestDetails = HelperDetails | FundingDetails | OtherDetails;
 
 /** Readable label/value pairs, for the admin view and emails. */
 export function describeRequest(type: RequestType, d: Record<string, string | undefined>): { label: string; value: string }[] {
   const rows: [string, string | undefined][] =
-    type === 'helper'
+    type === 'other'
+      ? [
+          ['Kind', d.kind === 'suggestion' ? 'Suggestion' : 'Help request'],
+          ['Topic', d.topic],
+          ['Subject', d.subject],
+          [d.kind === 'suggestion' ? 'Suggestion' : 'What they need', d.message],
+          ['Already tried', d.tried],
+          ['Urgency', d.urgency],
+          ['Preferred contact', d.contact_method],
+          ['Other notes', d.notes],
+        ]
+      : type === 'helper'
       ? [
           ['Looking for', d.kind === 'worker' ? 'Worker' : 'Helper'],
           ['Role', d.role_title],
@@ -109,6 +158,7 @@ export function formatWage(d: Record<string, string | undefined>) {
 }
 
 export function requestTitle(type: RequestType, d: Record<string, string | undefined>) {
+  if (type === 'other') return `${d.kind === 'suggestion' ? 'Suggestion' : 'Help'}: ${d.subject || d.topic || 'untitled'}`;
   if (type === 'helper') return `${d.kind === 'worker' ? 'Worker' : 'Helper'}: ${d.role_title || 'untitled'}`;
   return `Funding: ${d.funding_type || 'request'}${d.amount ? ` · ${d.currency || ''} ${d.amount}`.replace(/\s+/g, ' ') : ''}`;
 }
@@ -130,6 +180,12 @@ export const DEFAULT_DECISION_MESSAGE: DecisionMessages = {
     rejected:
       'Thank you for your funding request. After reviewing it, we are not able to move forward with investor introductions at this stage. Keep building traction and using the program resources, and feel free to submit a new request when your business has progressed.',
   },
+  other: {
+    approved:
+      'Thank you for telling us. We are on it: our team will work on this for you and get back to you within the next few days with what we found or what happens next. If anything changes in the meantime, just reply to this email.',
+    rejected:
+      'Thank you for telling us. We are not able to take this on in the way you described right now, but we read every message and it shapes what we build next. Please keep sending us anything you need: a different angle on the same problem is very welcome.',
+  },
 };
 
 /** Built-in defaults with the admin's saved overrides (blank overrides are ignored). */
@@ -142,5 +198,6 @@ export function mergeDecisionMessages(saved: unknown): DecisionMessages {
   return {
     helper: { approved: pick('helper', 'approved'), rejected: pick('helper', 'rejected') },
     funding: { approved: pick('funding', 'approved'), rejected: pick('funding', 'rejected') },
+    other: { approved: pick('other', 'approved'), rejected: pick('other', 'rejected') },
   };
 }
