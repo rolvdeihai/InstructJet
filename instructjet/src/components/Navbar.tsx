@@ -2,7 +2,7 @@
 
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
@@ -25,7 +25,8 @@ import {
   ShoppingCartIcon,
   UserCircleIcon,
   Cog6ToothIcon,
-  AcademicCapIcon
+  AcademicCapIcon,
+  ChevronDownIcon,
 } from '@heroicons/react/24/outline';
 
 export default function Navbar() {
@@ -37,6 +38,28 @@ export default function Navbar() {
   const [showChallengePopup, setShowChallengePopup] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const desktopNavRef = useRef<HTMLDivElement>(null);
+
+  // Close the desktop dropdowns when clicking anywhere else
+  useEffect(() => {
+    if (!isToolsDropdownOpen && !isMoreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (desktopNavRef.current && !desktopNavRef.current.contains(e.target as Node)) {
+        setIsToolsDropdownOpen(false);
+        setIsMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [isToolsDropdownOpen, isMoreOpen]);
+
+  // Other parts of the page (e.g. the landing page) can open the challenge popup
+  useEffect(() => {
+    const open = () => setShowChallengePopup(true);
+    window.addEventListener('instructjet:open-challenge', open);
+    return () => window.removeEventListener('instructjet:open-challenge', open);
+  }, []);
 
   // Add shadow on scroll
   useEffect(() => {
@@ -59,6 +82,7 @@ export default function Navbar() {
     setIsMobileMenuOpen(false);
     setIsToolsDropdownOpen(false);
     setIsUserMenuOpen(false);
+    setIsMoreOpen(false);
   }, [pathname]);
 
   // Helper to check active link
@@ -71,6 +95,20 @@ export default function Navbar() {
     { href: '/about', label: 'About', icon: InformationCircleIcon },
     { href: '/contact', label: 'Contact', icon: EnvelopeIcon },
   ];
+
+  // Desktop: secondary pages under "More"
+  const moreLinks = [
+    { href: '/about', label: 'About', icon: InformationCircleIcon },
+    { href: '/contact', label: 'Contact', icon: EnvelopeIcon },
+    { href: '/certificates', label: 'Certificates', icon: DocumentTextIcon },
+  ];
+
+  const toolsActive = ['/create', '/guides', '/submissions', '/sell'].some((p) => pathname.startsWith(p));
+
+  const desktopLinkClass = (active: boolean) =>
+    `flex items-center gap-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg transition-colors duration-200 ${
+      active ? 'text-primary-700 bg-primary-50' : 'text-gray-600 hover:text-primary-700 hover:bg-gray-100/70'
+    }`;
 
   const toolLinks = user
     ? [
@@ -102,55 +140,26 @@ export default function Navbar() {
               </Link>
             </div>
 
-            {/* Desktop Navigation */}
-            <div className="hidden md:flex items-center space-x-1">
-              {navLinks.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className={`relative px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 flex items-center gap-2 group ${
-                    isActive(link.href)
-                      ? 'text-primary-700 bg-primary-50'
-                      : 'text-gray-600 hover:text-primary-700 hover:bg-primary-50/50'
-                  }`}
-                >
-                  <link.icon className="h-4 w-4 opacity-70 group-hover:opacity-100 transition-opacity" />
-                  {link.label}
-                  {isActive(link.href) && (
-                    <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1/2 h-0.5 bg-primary-600 rounded-full" />
-                  )}
-                </Link>
-              ))}
+            {/* Desktop Navigation: a few short text links; the rest sit under "More" */}
+            <div ref={desktopNavRef} className="hidden lg:flex items-center gap-1">
+              <Link href="/explore" className={desktopLinkClass(isActive('/explore'))}>
+                Explore
+              </Link>
 
               {/* Tools Dropdown */}
               <div className="relative">
                 <button
-                  onClick={toggleToolsDropdown}
-                  className={`flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
-                    isToolsDropdownOpen || 
-                    pathname.startsWith('/create') || 
-                    pathname.startsWith('/guides') || 
-                    pathname.startsWith('/submissions') ||
-                    pathname.startsWith('/sell')
-                      ? 'text-primary-700 bg-primary-50'
-                      : 'text-gray-600 hover:text-primary-700 hover:bg-primary-50/50'
-                  }`}
+                  onClick={() => {
+                    setIsMoreOpen(false);
+                    toggleToolsDropdown();
+                  }}
+                  className={desktopLinkClass(isToolsDropdownOpen || toolsActive)}
                 >
-                  <WrenchScrewdriverIcon className="h-4 w-4" />
                   Tools
-                  <svg
-                    className={`ml-1 h-3 w-3 transition-transform duration-200 ${isToolsDropdownOpen ? 'rotate-180' : ''}`}
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
+                  <ChevronDownIcon className={`h-3.5 w-3.5 transition-transform duration-200 ${isToolsDropdownOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {isToolsDropdownOpen && (
-                  <div
-                    className="absolute right-0 mt-2 w-56 bg-white/90 backdrop-blur-md rounded-xl shadow-xl border border-gray-100/50 py-1 z-10 animate-fadeInUp origin-top-right"
-                  >
+                  <div className="absolute left-0 mt-2 w-56 bg-white rounded-xl shadow-xl border border-gray-100/50 py-1 z-10 animate-fadeInUp origin-top-left">
                     {toolLinks.map((link) => (
                       <Link
                         key={link.href}
@@ -166,39 +175,52 @@ export default function Navbar() {
                 )}
               </div>
 
-              <Link
-                href="/certificates"
-                className={`px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 flex items-center gap-2 ${
-                  isActive('/certificates')
-                    ? 'text-primary-700 bg-primary-50'
-                    : 'text-gray-600 hover:text-primary-700 hover:bg-primary-50/50'
-                }`}
-              >
-                <DocumentTextIcon className="h-4 w-4" />
-                Certificates
+              <Link href="/business-program" className={desktopLinkClass(isActive('/business-program'))}>
+                Business Program
               </Link>
-              <Link
-                href="/pricing"
-                className={`px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 flex items-center gap-2 ${
-                  isActive('/pricing')
-                    ? 'text-primary-700 bg-primary-50'
-                    : 'text-gray-600 hover:text-primary-700 hover:bg-primary-50/50'
-                }`}
-              >
-                <CurrencyDollarIcon className="h-4 w-4" />
+              <Link href="/pricing" className={desktopLinkClass(isActive('/pricing'))}>
                 Pricing
               </Link>
+
+              {/* More Dropdown */}
+              <div className="relative">
+                <button
+                  onClick={() => {
+                    setIsToolsDropdownOpen(false);
+                    setIsMoreOpen((v) => !v);
+                  }}
+                  className={desktopLinkClass(isMoreOpen || moreLinks.some((l) => isActive(l.href)))}
+                >
+                  More
+                  <ChevronDownIcon className={`h-3.5 w-3.5 transition-transform duration-200 ${isMoreOpen ? 'rotate-180' : ''}`} />
+                </button>
+                {isMoreOpen && (
+                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100/50 py-1 z-10 animate-fadeInUp origin-top-right">
+                    {moreLinks.map((link) => (
+                      <Link
+                        key={link.href}
+                        href={link.href}
+                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700 transition-colors duration-150"
+                        onClick={() => setIsMoreOpen(false)}
+                      >
+                        <link.icon className="h-5 w-5 text-gray-400" />
+                        {link.label}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Right side: user / auth */}
-            <div className="hidden md:flex items-center space-x-3">
+            <div className="hidden lg:flex items-center gap-2 whitespace-nowrap">
               {/* Challenge Button */}
               <button
                 onClick={() => setShowChallengePopup(true)}
                 className="relative group flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-400 to-orange-500 text-white text-sm font-bold rounded-full shadow-md hover:shadow-xl transition-all duration-300 hover:scale-105 active:scale-95"
               >
                 <TrophyIcon className="h-5 w-5" />
-                <span className="hidden lg:inline">Challenge</span>
+                <span>Challenge</span>
                 <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full animate-ping" />
                 <span className="absolute inset-0 rounded-full bg-white/20 opacity-0 group-hover:opacity-100 transition-opacity" />
               </button>
@@ -283,7 +305,7 @@ export default function Navbar() {
             </div>
 
             {/* Mobile menu button */}
-            <div className="md:hidden flex items-center space-x-2">
+            <div className="lg:hidden flex items-center space-x-2">
               <button
                 onClick={() => setShowChallengePopup(true)}
                 className="p-2 text-amber-500 hover:text-amber-600 transition-colors"
@@ -309,11 +331,11 @@ export default function Navbar() {
       {isMobileMenuOpen && (
         <>
           <div
-            className="fixed inset-0 bg-black/20 backdrop-blur-sm z-40 md:hidden animate-fadeIn"
+            className="fixed inset-0 bg-black/20 backdrop-blur-sm z-40 lg:hidden animate-fadeIn"
             onClick={toggleMobileMenu}
           />
           <div
-            className="fixed top-0 right-0 h-full w-64 bg-white/95 backdrop-blur-lg shadow-2xl z-50 md:hidden animate-slideInRight overflow-y-auto"
+            className="fixed top-0 right-0 h-full w-64 bg-white/95 backdrop-blur-lg shadow-2xl z-50 lg:hidden animate-slideInRight overflow-y-auto"
           >
             <div className="flex flex-col p-6 space-y-4">
               <div className="flex justify-between items-center mb-2">

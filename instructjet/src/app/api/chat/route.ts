@@ -8,6 +8,18 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 import { canUseDeepSeek, incrementDailyDeepSeekUsage } from '@/lib/daily-usage';
 import { sanitizeTeamProfile, teamProfileToPrompt } from '@/lib/team-profile';
 import { jsonrepair } from 'jsonrepair';
+import {
+  contextAllowance,
+  contextBlocksNeeded,
+  CONTEXT_INCLUDED_TOKENS,
+  CONTEXT_MAX_TOKENS,
+  CONTINUATION_COST,
+  estimateTokens,
+  messageCostForContext,
+} from '@/lib/chat-context';
+
+// Fixed instructions around the user's content (system prompts, labels).
+const PROMPT_OVERHEAD_TOKENS = 600;
 
 const HF_API_URL = `${process.env.HF_API_BASE_URL}/chat`;
 const FETCH_TIMEOUT_MS = 600_000; // 10 minutes
@@ -36,17 +48,64 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Check token balance (1000 tokens per chat message)
-  const hasTokens = await checkSufficientTokens(user.id, 1000);
+  const {
+    message,
+    context,
+    requestId,
+    guideContent,
+    isRevision,
+    teamProfile: rawTeamProfile,
+    contextUnlockedBlocks = 0,
+  } = await req.json();
+  const teamProfile = teamProfileToPrompt(sanitizeTeamProfile(rawTeamProfile));
+
+  // ─── Context size → message cost ─────────────────────────────────────
+  // Measured on what this request sends to the AI (the @guide generator does
+  // not receive the current guide; chat and revisions do).
+  const sendsGuide = !String(message || '').trim().startsWith('@guide');
+  const contextTokens = PROMPT_OVERHEAD_TOKENS
+    + estimateTokens(teamProfile)
+    + estimateTokens(context)
+    + estimateTokens(message)
+    + (sendsGuide ? estimateTokens(guideContent) : 0);
+  const contextInfo = {
+    context_tokens: contextTokens,
+    included_tokens: CONTEXT_INCLUDED_TOKENS,
+    max_tokens: CONTEXT_MAX_TOKENS,
+    blocks_needed: contextBlocksNeeded(contextTokens),
+    message_cost: messageCostForContext(contextTokens),
+  };
+  if (contextTokens > CONTEXT_MAX_TOKENS) {
+    return NextResponse.json(
+      {
+        code: 'context_full',
+        error: 'This conversation and guide are too long for the AI to read at once. Start a fresh conversation (your guide is kept), or split the guide into smaller guides.',
+        ...contextInfo,
+      },
+      { status: 413 }
+    );
+  }
+  const unlocked = Math.max(0, Math.floor(Number(contextUnlockedBlocks) || 0));
+  if (contextInfo.blocks_needed > unlocked) {
+    return NextResponse.json(
+      {
+        code: 'context_limit',
+        error: `This conversation has outgrown the included context (${Math.round(CONTEXT_INCLUDED_TOKENS / 1000)}k). Unlock more context for ${contextInfo.message_cost.toLocaleString()} tokens per message, or start a fresh conversation (your guide is kept).`,
+        ...contextInfo,
+      },
+      { status: 409 }
+    );
+  }
+  const messageCost = contextInfo.message_cost;
+
+  // Check token balance
+  const hasTokens = await checkSufficientTokens(user.id, messageCost);
   if (!hasTokens) {
     return NextResponse.json(
-      { error: 'Insufficient tokens. Please purchase more tokens or upgrade your plan.' },
+      { error: `Insufficient tokens (this message needs ${messageCost.toLocaleString()}). Please purchase more tokens or upgrade your plan.` },
       { status: 402 }
     );
   }
-
-  const { message, context, requestId, guideContent, isRevision, teamProfile: rawTeamProfile } = await req.json();
-  const teamProfile = teamProfileToPrompt(sanitizeTeamProfile(rawTeamProfile));
   const teamProfileBlock = teamProfile ? `
 
 ${teamProfile}` : '';
@@ -119,6 +178,7 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
   let serverStarting = false;
   let errorOccurred = false;
   let fallbackSucceeded = false;
+  let continuations = 0;
 
   try {
     if (useDeepSeek) {
@@ -140,11 +200,12 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
         ];
 
         // Long guides continue past one call's output cap (see callDeepSeekLong).
-        const { content: rawContent, truncated } = await callDeepSeekLong(
+        const { content: rawContent, truncated, continuations: used } = await callDeepSeekLong(
           deepseekMessages,
           { temperature: 0.2, response_format: { type: 'json_object' } },
           combinedSignal
         );
+        continuations += used;
         const sectionsJson = parseGuideSections(rawContent);
 
         // Increment daily usage for free users (the DeepSeek call was made either way)
@@ -183,11 +244,12 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
             { role: 'user', content: revisionUserMessage },
           ];
 
-          const { content: rawRevision, truncated } = await callDeepSeekLong(
+          const { content: rawRevision, truncated, continuations: used } = await callDeepSeekLong(
             deepseekMessages,
             { temperature: 0.3 },
             combinedSignal
           );
+          continuations += used;
           const revised = extractRevisedDocument(rawRevision);
           if (!revised) {
             errorOccurred = true;
@@ -343,10 +405,14 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
   // Deduct tokens only if response is valid (not aborted, not error, not server starting, not fallback that succeeded)
   const shouldDeduct = !aborted && !errorOccurred && !serverStarting && !fallbackSucceeded && !assistantMessage.includes('waking up');
 
+  const tokensCharged = messageCost + continuations * CONTINUATION_COST;
   if (shouldDeduct) {
-    await deductTokens(user.id, 1000, 'guide_chat', {
+    await deductTokens(user.id, tokensCharged, 'guide_chat', {
       message_length: message.length,
       had_error: false,
+      context_tokens: contextTokens,
+      context_blocks: contextInfo.blocks_needed,
+      continuations,
     });
   }
 
@@ -356,6 +422,9 @@ ${context ? `Recent conversation (for context):\n${context}\n\n` : ''}Return the
     request_id: requestId,
     server_starting: serverStarting,
     daily_quota_remaining: !isPremium ? remainingQuota : undefined,
+    ...contextInfo,
+    context_allowance: contextAllowance(unlocked),
+    tokens_charged: shouldDeduct ? tokensCharged : 0,
   });
 }
 
@@ -379,7 +448,7 @@ async function callDeepSeekLong(
   messages: { role: string; content: string }[],
   options: { temperature: number; response_format?: { type: string } },
   signal: AbortSignal
-): Promise<{ content: string; truncated: boolean }> {
+): Promise<{ content: string; truncated: boolean; continuations: number }> {
   const headers = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${process.env.DEEPSEEK_KEY}`,
@@ -397,6 +466,7 @@ async function callDeepSeekLong(
   const data = await response.json();
   let content: string = data.choices[0]?.message?.content || '';
   let truncated = data.choices[0]?.finish_reason === 'length';
+  let continuations = 0;
 
   for (let i = 0; truncated && content && i < MAX_CONTINUATIONS; i++) {
     try {
@@ -418,6 +488,7 @@ async function callDeepSeekLong(
         break;
       }
       const moreData = await more.json();
+      continuations++;
       content += moreData.choices[0]?.message?.content || '';
       truncated = moreData.choices[0]?.finish_reason === 'length';
     } catch (err: any) {
@@ -426,7 +497,7 @@ async function callDeepSeekLong(
       break;
     }
   }
-  return { content, truncated };
+  return { content, truncated, continuations };
 }
 
 const GUIDE_SECTION_KEYS = ['Overview', 'Prerequisites', 'Step-by-Step Instructions', 'Tools & Assets', 'Flow'];

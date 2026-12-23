@@ -23,6 +23,7 @@ import {
   DocumentTextIcon,
   InboxIcon,
 } from '@heroicons/react/24/outline';
+import { drivePreviewUrl } from '@/lib/review-pricing';
 
 type Status = 'pending' | 'approved' | 'rejected';
 
@@ -77,6 +78,24 @@ function MediaPreview({ sub, large = false }: { sub: Submission; large?: boolean
   if (sub.file_type === 'image') {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={sub.file_url} alt="Work submission" className={`w-full h-full ${large ? 'object-contain' : 'object-cover'}`} />;
+  }
+  if (sub.file_type === 'video' && drivePreviewUrl(sub.file_url)) {
+    // Google Drive link submission: Drive's own player (the reviewer needs view access).
+    return (
+      <div className="relative w-full h-full">
+        <iframe
+          src={drivePreviewUrl(sub.file_url)!}
+          className="w-full h-full"
+          allow="autoplay; fullscreen"
+          title="Video submission"
+        />
+        {large && (
+          <a href={sub.file_url} target="_blank" rel="noopener noreferrer" className="absolute bottom-2 right-2 bg-white/90 px-2 py-1 rounded text-xs text-primary-600 hover:underline">
+            Open in Google Drive
+          </a>
+        )}
+      </div>
+    );
   }
   if (sub.file_type === 'video') {
     return <video src={sub.file_url} className={`w-full h-full ${large ? 'object-contain' : 'object-cover'}`} controls />;
@@ -496,6 +515,11 @@ export default function SubmissionsPage() {
   };
 
   const downloadFile = async (url: string, filename: string) => {
+    // Drive link submissions are opened in Drive (it blocks cross-site fetches).
+    if (drivePreviewUrl(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const response = await fetch(url);
     const blob = await response.blob();
     const link = document.createElement('a');

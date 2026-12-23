@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     .select('purchase_date')
     .eq('user_id', user.id)
     .eq('status', 'active')
-    .gte('tokens', 5000)
+    .gte('tokens', 50000)
     .lte('purchase_date', sevenDaysAgo.toISOString())
     .eq('refunded_tokens', 0)
     .limit(1);
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
 
   if (!deposits || deposits.length === 0) {
     return NextResponse.json({
-      error: 'You need a $5 deposit (5,000 tokens) that is at least 7 days old and not refunded to participate.'
+      error: 'You need a $5 deposit (50,000 tokens) that is at least 7 days old and not refunded to participate.'
     }, { status: 403 });
   }
 

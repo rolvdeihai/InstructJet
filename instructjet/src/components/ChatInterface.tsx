@@ -6,6 +6,7 @@ import { useState, useRef, useEffect, memo } from 'react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { ChatContextPrompt, ChatContextStatus } from '@/hooks/useGuideChat';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -28,6 +29,13 @@ interface ChatInterfaceProps {
   /** Replaces the create-page tutorial shown when there are no messages. */
   welcome?: React.ReactNode;
   placeholder?: string;
+  /** Context size of the last message (shows a meter once it grows). */
+  contextStatus?: ChatContextStatus | null;
+  /** Set when the next message needs more context than is unlocked. */
+  contextPrompt?: ChatContextPrompt | null;
+  onUnlockContext?: () => void;
+  onFreshConversation?: (sendPending: boolean) => void;
+  onDismissContextPrompt?: () => void;
 }
 
 function ChatInterface({
@@ -45,6 +53,11 @@ function ChatInterface({
   hasGuide = false,
   welcome,
   placeholder = 'Describe the task... (Enter to send)',
+  contextStatus = null,
+  contextPrompt = null,
+  onUnlockContext,
+  onFreshConversation,
+  onDismissContextPrompt,
 }: ChatInterfaceProps) {
   const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -242,6 +255,46 @@ function ChatInterface({
         </div>
       )}
 
+      {/* ─── Context limit: unlock or start fresh ─────────────────────── */}
+      {contextPrompt && (
+        <div className="px-4 pt-2">
+          <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 text-sm text-indigo-900">
+            <p className="font-medium">🧠 {contextPrompt.kind === 'full' ? 'Context full' : 'Longer context needed'}</p>
+            <p className="mt-1">{contextPrompt.message}</p>
+            {contextPrompt.kind === 'limit' && (
+              <p className="mt-1 text-xs text-indigo-700">
+                While the conversation stays this long, each message costs {contextPrompt.messageCost.toLocaleString()} tokens instead of 1,000.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2 mt-2">
+              {contextPrompt.kind === 'limit' && onUnlockContext && (
+                <button
+                  type="button"
+                  onClick={onUnlockContext}
+                  className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-medium hover:bg-indigo-700"
+                >
+                  Unlock & send ({contextPrompt.messageCost.toLocaleString()} tokens)
+                </button>
+              )}
+              {onFreshConversation && (
+                <button
+                  type="button"
+                  onClick={() => onFreshConversation(true)}
+                  className="px-3 py-1.5 border border-indigo-300 bg-white rounded-lg text-xs font-medium hover:bg-indigo-100"
+                >
+                  Start fresh conversation & send (guide is kept)
+                </button>
+              )}
+              {onDismissContextPrompt && (
+                <button type="button" onClick={onDismissContextPrompt} className="px-2 py-1.5 text-xs text-indigo-700 hover:underline">
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ─── Input Form ────────────────────────────────────────────────── */}
       <form onSubmit={handleSubmit} className="border-t border-gray-200 p-3 bg-white">
         {/* Toolbar – compact on mobile */}
@@ -351,6 +404,24 @@ function ChatInterface({
             </button>
           )}
         </div>
+
+        {contextStatus && contextStatus.contextTokens > contextStatus.includedTokens * 0.6 && (
+          <div className="text-xs text-gray-500 mt-2 flex items-center gap-2">
+            <span className="whitespace-nowrap">🧠 Context {Math.round(contextStatus.contextTokens / 1000)}k / {Math.round(Math.max(contextStatus.allowance, contextStatus.includedTokens) / 1000)}k</span>
+            <div className="flex-1 h-1.5 bg-gray-200 rounded-full overflow-hidden">
+              <div
+                className={`h-full ${contextStatus.contextTokens > contextStatus.includedTokens ? 'bg-indigo-500' : 'bg-gray-400'}`}
+                style={{ width: `${Math.min(100, (contextStatus.contextTokens / Math.max(contextStatus.allowance, contextStatus.includedTokens)) * 100)}%` }}
+              />
+            </div>
+            <span className="whitespace-nowrap">{contextStatus.messageCost.toLocaleString()} tokens/message</span>
+            {onFreshConversation && (
+              <button type="button" onClick={() => onFreshConversation(false)} className="text-primary-600 hover:underline whitespace-nowrap">
+                Start fresh
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="text-xs text-gray-500 mt-2 text-center">
           {webSearchEnabled ? (

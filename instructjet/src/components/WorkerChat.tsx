@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase-client';
 import { useAuth } from '@/contexts/AuthContext';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { formatDuration, MAX_VIDEO_SECONDS, normalizeVideoMode, parseDriveFileId, VideoReviewMode } from '@/lib/review-pricing';
 
 interface WorkerChatProps {
   guideId: string;
@@ -71,6 +72,21 @@ export default function WorkerChat({ guideId, guideTitle }: WorkerChatProps) {
   // Budget state
   const [remainingBudget, setRemainingBudget] = useState<number | null>(null);
   const [isCreator, setIsCreator] = useState(false);
+
+  // ─── Video submission (Google Drive link) ──────────────────────────────
+  const [videoMode, setVideoMode] = useState<VideoReviewMode>('off');
+  const [showVideoModal, setShowVideoModal] = useState(false);
+  const [videoLink, setVideoLink] = useState('');
+  const [videoError, setVideoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    supabase
+      .from('guides')
+      .select('video_review_mode')
+      .eq('id', guideId)
+      .single()
+      .then(({ data }) => setVideoMode(normalizeVideoMode(data?.video_review_mode)));
+  }, [guideId]);
 
   // ─── Existing lifecycle & helpers ──────────────────────────────────────
   useEffect(() => {
@@ -619,7 +635,7 @@ export default function WorkerChat({ guideId, guideTitle }: WorkerChatProps) {
       // Success message
       await addMessage(
         'assistant',
-        `✅ **Work submitted successfully!**\n\n📁 **${files.length} file(s)** submitted by ${workerName}\n\n${evaluation?.comment || 'No evaluation provided.'}`
+        `✅ **Work submitted successfully!**\n\n📁 **${fileNames.length} file(s)** submitted by ${workerName}\n\n${evaluation?.comment || 'No evaluation provided.'}`
       );
 
       // Refresh budget
@@ -634,6 +650,62 @@ export default function WorkerChat({ guideId, guideTitle }: WorkerChatProps) {
       console.error(err);
       await addMessage('assistant', '❌ Failed to finalize submission.');
     } finally {
+      setUploading(false);
+    }
+  };
+
+  // ─── Video: review a Google Drive link, then reuse the confirmation modal ──
+  const openVideoModal = () => {
+    setVideoError(null);
+    setTempWorkerName(prev => prev || localStorage.getItem(`worker_name_${guideId}`) || '');
+    setTempWorkerEmail(prev => prev || localStorage.getItem(`worker_email_${guideId}`) || '');
+    setShowVideoModal(true);
+  };
+
+  const submitVideo = async () => {
+    const link = videoLink.trim();
+    const workerName = tempWorkerName.trim();
+    const workerEmail = tempWorkerEmail.trim();
+    if (!parseDriveFileId(link)) {
+      setVideoError('Paste a Google Drive file link (it looks like https://drive.google.com/file/d/…/view).');
+      return;
+    }
+    if (!workerName || !workerEmail) {
+      setVideoError('Your name and email are required.');
+      return;
+    }
+    setShowVideoModal(false);
+    await saveWorkerName(workerName, workerEmail);
+    setAnalyzing(true);
+    setUploading(true);
+    try {
+      await addMessage('worker', `🎬 **Video submitted for review** (by ${workerName}):\n${link}`);
+      const response = await fetch('/api/analyze-video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guideId, driveUrl: link, sessionId, workerName, workerEmail }),
+        signal: AbortSignal.timeout(ANALYZE_TIMEOUT_MS),
+      });
+      const data = await readJson(response);
+      if (!response.ok) throw new Error(data.error || 'Video review failed.');
+
+      setPendingSubmission({
+        mediaIds: [data.mediaId],
+        fileUrls: [link],
+        fileNames: [`${data.fileName}${data.durationSeconds ? ` (${formatDuration(data.durationSeconds)})` : ''}`],
+        fileTypes: ['video'],
+        workerName,
+        workerEmail,
+        files: [],
+        evaluation: { score: data.score ?? 0, comment: data.feedback || 'No evaluation provided.' },
+      });
+      setShowConfirmationModal(true);
+      setVideoLink('');
+    } catch (err: any) {
+      const reason = err?.name === 'TimeoutError' ? 'The review took too long. Please try a shorter video.' : err?.message;
+      await addMessage('assistant', `❌ ${reason || 'Video review failed. Please try again.'}`);
+    } finally {
+      setAnalyzing(false);
       setUploading(false);
     }
   };
@@ -752,7 +824,9 @@ export default function WorkerChat({ guideId, guideTitle }: WorkerChatProps) {
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
-          Analyzing your submission — reading images can take up to a minute…
+          {videoMode !== 'off'
+            ? 'Analyzing your submission — images take up to a minute, videos 1–3 minutes…'
+            : 'Analyzing your submission — reading images can take up to a minute…'}
         </div>
       )}
 
@@ -832,8 +906,18 @@ export default function WorkerChat({ guideId, guideTitle }: WorkerChatProps) {
         >
           {analyzing ? 'Analyzing...' : uploading ? 'Uploading...' : '📤 Submit Work'}
         </button>
+        {videoMode !== 'off' && (
+          <button
+            onClick={openVideoModal}
+            disabled={uploading}
+            className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+          >
+            🎬 Submit Video
+          </button>
+        )}
         <p className="text-xs text-gray-500">
           Consult: single file + question. Submit: multiple files (max {MAX_TOTAL_SIZE_MB}MB total).
+          {videoMode !== 'off' && ` Video: a Google Drive link, up to ${MAX_VIDEO_SECONDS / 60} minutes.`}
         </p>
       </div>
 
@@ -876,6 +960,51 @@ export default function WorkerChat({ guideId, guideTitle }: WorkerChatProps) {
           </div>
         )}
       </div>
+
+      {/* ─── Video Modal ───────────────────────────────────────────────── */}
+      {showVideoModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-lg w-full mx-4">
+            <h3 className="text-lg font-semibold mb-1">🎬 Submit a video</h3>
+            <p className="text-sm text-gray-600 mb-3">
+              The AI watches your video (up to {MAX_VIDEO_SECONDS / 60} minutes) and checks it against this guide.
+            </p>
+            <ol className="text-sm text-gray-700 mb-4 list-decimal list-inside space-y-1 bg-gray-50 rounded-lg p-3">
+              <li>Upload the video to your Google Drive.</li>
+              <li>Click <strong>Share</strong> → under General access choose <strong>Anyone with the link</strong> (Viewer).</li>
+              <li>Click <strong>Copy link</strong> and paste it below.</li>
+            </ol>
+            <p className="text-xs text-gray-500 mb-3">💡 Tip: talk through what you are doing while you record. It helps the AI and the reviewer understand your work.</p>
+            <input
+              type="url"
+              value={videoLink}
+              onChange={(e) => setVideoLink(e.target.value)}
+              className="w-full border rounded-lg p-2 mb-3"
+              placeholder="https://drive.google.com/file/d/…/view"
+              autoFocus
+            />
+            <input
+              type="text"
+              value={tempWorkerName}
+              onChange={(e) => setTempWorkerName(e.target.value)}
+              className="w-full border rounded-lg p-2 mb-3"
+              placeholder="Your name"
+            />
+            <input
+              type="email"
+              value={tempWorkerEmail}
+              onChange={(e) => setTempWorkerEmail(e.target.value)}
+              className="w-full border rounded-lg p-2 mb-2"
+              placeholder="Your email (required)"
+            />
+            {videoError && <p className="text-sm text-red-600 mb-2">{videoError}</p>}
+            <div className="flex justify-end gap-2 mt-2">
+              <button onClick={() => setShowVideoModal(false)} className="px-4 py-2 border rounded-lg">Cancel</button>
+              <button onClick={submitVideo} className="px-4 py-2 bg-indigo-600 text-white rounded-lg">Review video</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ─── Name Modal ────────────────────────────────────────────────── */}
       {showNameModal && (

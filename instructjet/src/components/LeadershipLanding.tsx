@@ -18,6 +18,21 @@ import {
 import { LEADERSHIP_COPY, type LeadershipCopy, type LeadershipLocale } from '@/lib/leadership-copy';
 import type { ProgramCheckout } from '@/lib/program/config';
 import { startSubscriptionCheckout } from '@/lib/paddle-checkout';
+import MemberAreaPreview from '@/components/program/MemberAreaPreview';
+
+// Heading for the animated member-area preview (its own copy lives in MemberAreaPreview).
+const INSIDE_COPY: Record<LeadershipLocale, { eyebrow: string; title: string; body: string }> = {
+  en: {
+    eyebrow: 'A look inside',
+    title: 'This is what you get after joining.',
+    body: 'Your member area opens in the same dashboard as your InstructJet tools. Ask for help, request helpers or funding, and track everything we do for you.',
+  },
+  id: {
+    eyebrow: 'Intip ke dalam',
+    title: 'Inilah yang Anda dapat setelah bergabung.',
+    body: 'Area member Anda ada di dasbor yang sama dengan alat InstructJet. Minta bantuan, ajukan tenaga bantu atau pendanaan, dan pantau semua yang kami kerjakan untuk Anda.',
+  },
+};
 
 /* ─── Programme constants (edit here) ───────────────────────────── */
 const PRICE = 150_000;
@@ -967,6 +982,20 @@ export default function LeadershipLanding({
           <h3 className="mt-14 text-sm font-semibold uppercase tracking-[0.2em] text-amber-300">{t.program.leadershipLabel}</h3>
           <div className="mt-5">
             <PillarGrid pillars={t.program.leadership} images={PILLAR_IMAGES.leadership} />
+          </div>
+        </div>
+      </section>
+
+      {/* ═══ INSIDE THE MEMBER AREA (animated preview) ═════════════ */}
+      <section id="inside" className="border-b border-slate-200 bg-white/60 py-24 sm:py-32">
+        <div className="mx-auto max-w-7xl px-6">
+          <div className="max-w-3xl">
+            <Eyebrow>{INSIDE_COPY[locale].eyebrow}</Eyebrow>
+            <Heading className="mt-4">{INSIDE_COPY[locale].title}</Heading>
+            <p className="mt-6 text-lg leading-relaxed text-slate-600">{INSIDE_COPY[locale].body}</p>
+          </div>
+          <div className="mt-12">
+            <MemberAreaPreview locale={locale} />
           </div>
         </div>
       </section>

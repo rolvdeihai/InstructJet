@@ -10,8 +10,39 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabase-client';
 import { TeamProfile, teamProfileToPrompt } from '@/lib/team-profile';
+import { contextBlocksNeeded, CONTEXT_MAX_TOKENS, estimateTokens, messageCostForContext } from '@/lib/chat-context';
 
 export type GuideChatMessage = { role: 'user' | 'assistant'; content: string };
+
+/** Context size of the last message, as measured by the server. */
+export interface ChatContextStatus {
+  contextTokens: number;
+  includedTokens: number;
+  allowance: number;
+  maxTokens: number;
+  messageCost: number;
+}
+
+/** Shown when a message needs more context than is unlocked. */
+export interface ChatContextPrompt {
+  kind: 'limit' | 'full';
+  message: string;
+  blocksNeeded: number;
+  messageCost: number;
+  pendingMessage: string;
+}
+
+// Long assistant messages (a full generated guide) are shortened in the
+// history: the current guide is already sent separately, so repeating it
+// would only make every following message more expensive.
+const MAX_HISTORY_MESSAGE_CHARS = 3000;
+function historyContent(m: { role: string; content: string }): string {
+  if (m.role !== 'assistant' || m.content.length <= MAX_HISTORY_MESSAGE_CHARS) return m.content;
+  return `${m.content.slice(0, 1500)}\n…[long message shortened; the current guide is provided separately]`;
+}
+// Room kept for web search results when estimating before a search.
+const WEB_SEARCH_CONTEXT_ESTIMATE = 2500;
+const PROMPT_OVERHEAD_ESTIMATE = 600;
 
 const DEFAULT_SECTIONS = [
   'Overview',
@@ -42,6 +73,9 @@ export function useGuideChat({ userId, guideId = null, guideContent, onGuideChan
   const [isSearching, setIsSearching] = useState(false);
   const [queuePosition, setQueuePosition] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [contextStatus, setContextStatus] = useState<ChatContextStatus | null>(null);
+  const [contextPrompt, setContextPrompt] = useState<ChatContextPrompt | null>(null);
+  const contextUnlockedRef = useRef(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
@@ -63,6 +97,9 @@ export function useGuideChat({ userId, guideId = null, guideContent, onGuideChan
   const resetChat = useCallback(async () => {
     messagesRef.current = [];
     setMessages([]);
+    contextUnlockedRef.current = 0;
+    setContextStatus(null);
+    setContextPrompt(null);
     setGuideSections([]);
     setGeneratingSections(false);
     const { data, error } = await supabase
@@ -351,6 +388,39 @@ ${profilePrompt}`;
     }
 
     const history = messagesRef.current;
+
+    // Estimate the context before doing any paid work (including web search);
+    // the server measures it again and has the final say.
+    const recentHistory = [...history, { role: 'user', content: message }].slice(-10);
+    const estimate = PROMPT_OVERHEAD_ESTIMATE
+      + estimateTokens(teamProfileToPrompt(teamProfileRef.current))
+      + estimateTokens(recentHistory.map(m => `${m.role}: ${historyContent(m)}`).join('\n'))
+      + estimateTokens(cleanedMessage)
+      + (/^@guide\b/i.test(message.trim()) ? 0 : estimateTokens(currentGuide))
+      + (webSearchEnabled ? WEB_SEARCH_CONTEXT_ESTIMATE : 0);
+    if (estimate > CONTEXT_MAX_TOKENS) {
+      setContextPrompt({
+        kind: 'full',
+        message: 'This conversation and guide are too long for the AI to read at once. Start a fresh conversation (your guide is kept), or split the guide into smaller guides.',
+        blocksNeeded: contextBlocksNeeded(estimate),
+        messageCost: messageCostForContext(estimate),
+        pendingMessage: message,
+      });
+      return;
+    }
+    if (contextBlocksNeeded(estimate) > contextUnlockedRef.current) {
+      setContextPrompt({
+        kind: 'limit',
+        message: 'This conversation has outgrown the included context.',
+        blocksNeeded: contextBlocksNeeded(estimate),
+        messageCost: messageCostForContext(estimate),
+        pendingMessage: message,
+      });
+      return;
+    }
+    setContextPrompt(null);
+
+    const userMessageIndex = messagesRef.current.length;
     await addMessage('user', message);
 
     const requestId = crypto.randomUUID();
@@ -381,7 +451,7 @@ ${profilePrompt}`;
 
     try {
       const contextMessages = [...history, { role: 'user', content: message }].slice(-10);
-      let contextString = contextMessages.map(m => `${m.role}: ${m.content}`).join('\n');
+      let contextString = contextMessages.map(m => `${m.role}: ${historyContent(m)}`).join('\n');
       if (searchSummary) {
         contextString = `[WEB SEARCH RESULTS]\n${searchSummary}\n\n[CONVERSATION HISTORY]\n${contextString}`;
       }
@@ -398,6 +468,7 @@ ${profilePrompt}`;
           guideContent: currentGuide,
           isRevision,
           teamProfile: teamProfileRef.current,
+          contextUnlockedBlocks: contextUnlockedRef.current,
         }),
         signal: abortControllerRef.current.signal,
       });
@@ -407,6 +478,31 @@ ${profilePrompt}`;
       if (data.aborted === true) {
         console.log('Request aborted by user');
         return;
+      }
+
+      if (data.code === 'context_limit' || data.code === 'context_full') {
+        // Nothing was charged for the chat itself; take the message back so
+        // it can be re-sent after unlocking or in a fresh conversation.
+        messagesRef.current = messagesRef.current.slice(0, userMessageIndex);
+        setMessages(messagesRef.current);
+        setContextPrompt({
+          kind: data.code === 'context_full' ? 'full' : 'limit',
+          message: data.error,
+          blocksNeeded: data.blocks_needed,
+          messageCost: data.message_cost,
+          pendingMessage: message,
+        });
+        return;
+      }
+
+      if (typeof data.context_tokens === 'number') {
+        setContextStatus({
+          contextTokens: data.context_tokens,
+          includedTokens: data.included_tokens,
+          allowance: data.context_allowance,
+          maxTokens: data.max_tokens,
+          messageCost: data.message_cost,
+        });
       }
 
       if (!response.ok) {
@@ -478,11 +574,35 @@ ${profilePrompt}`;
 
   const toggleWebSearch = useCallback(() => setWebSearchEnabled(v => !v), []);
 
+  // ─── Context limit actions ───────────────────────────────────────────────
+  /** Accept the higher per-message cost and send the waiting message. */
+  const unlockContext = useCallback(async () => {
+    const prompt = contextPrompt;
+    if (!prompt || prompt.kind !== 'limit') return;
+    contextUnlockedRef.current = Math.max(contextUnlockedRef.current, prompt.blocksNeeded);
+    setContextPrompt(null);
+    await handleSendMessage(prompt.pendingMessage);
+  }, [contextPrompt, handleSendMessage]);
+
+  /** Start a new conversation (the guide is kept) and send the waiting message there. */
+  const freshConversation = useCallback(async (sendPending: boolean) => {
+    const pending = contextPrompt?.pendingMessage;
+    await resetChat();
+    if (sendPending && pending) await handleSendMessage(pending);
+  }, [contextPrompt, resetChat, handleSendMessage]);
+
+  const dismissContextPrompt = useCallback(() => setContextPrompt(null), []);
+
   return {
     messages,
     hasGuide,
     resetChat,
     handleSendMessage,
+    contextStatus,
+    contextPrompt,
+    unlockContext,
+    freshConversation,
+    dismissContextPrompt,
     stopGeneration,
     fileInputRef,
     handleFileSelected,

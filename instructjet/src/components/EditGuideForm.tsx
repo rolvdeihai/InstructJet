@@ -11,6 +11,8 @@ import Link from 'next/link';
 import { TeamProfile } from '@/lib/team-profile';
 import { GuideRemindersPanel } from './GuideReminders';
 import { GuideQuizManager } from './GuideQuiz';
+import SubmissionReviewSettings from './SubmissionReviewSettings';
+import { ImageReviewMode, VideoReviewMode } from '@/lib/review-pricing';
 
 interface EditGuideFormProps {
   userId: string;
@@ -21,6 +23,8 @@ interface EditGuideFormProps {
   initialIsPublic: boolean;
   initialHasPassword: boolean;
   teamProfile?: TeamProfile | null;
+  initialVideoReviewMode?: VideoReviewMode;
+  initialImageReviewMode?: ImageReviewMode;
 }
 
 export default function EditGuideForm({
@@ -32,11 +36,15 @@ export default function EditGuideForm({
   initialIsPublic,
   initialHasPassword,
   teamProfile = null,
+  initialVideoReviewMode = 'off',
+  initialImageReviewMode = 'ocr',
 }: EditGuideFormProps) {
   const router = useRouter();
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
   const [tokenBudget, setTokenBudget] = useState(initialTokenBudget);
+  const [videoReviewMode, setVideoReviewMode] = useState<VideoReviewMode>(initialVideoReviewMode);
+  const [imageReviewMode, setImageReviewMode] = useState<ImageReviewMode>(initialImageReviewMode);
   const [isPublic, setIsPublic] = useState(initialIsPublic);
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
@@ -97,6 +105,8 @@ export default function EditGuideForm({
         total_token_budget: tokenBudget,
         token_budget_remaining: tokenBudget,
         is_public: isPublic,
+        video_review_mode: videoReviewMode,
+        image_review_mode: imageReviewMode,
         updated_at: new Date().toISOString(),
       };
 
@@ -143,6 +153,11 @@ export default function EditGuideForm({
         onAttachFile={chat.triggerFilePicker}
         uploading={chat.uploading}
         hasGuide={chat.hasGuide}
+        contextStatus={chat.contextStatus}
+        contextPrompt={chat.contextPrompt}
+        onUnlockContext={chat.unlockContext}
+        onFreshConversation={chat.freshConversation}
+        onDismissContextPrompt={chat.dismissContextPrompt}
         placeholder="Ask about this guide, or @revision to change it..."
         welcome={
           <div className="max-w-md mx-auto bg-blue-50 border border-blue-200 rounded-lg p-6 text-blue-800">
@@ -220,7 +235,7 @@ export default function EditGuideForm({
             {showBudgetHelp && (
               <div className="absolute z-10 w-80 p-3 mt-2 bg-white border border-gray-200 rounded-lg shadow-lg text-sm text-gray-600 -left-32">
                 <h4 className="font-semibold text-gray-800 mb-1">What is token budget?</h4>
-                <p>Workers who ask questions about this guide will consume tokens from this budget (1000 tokens per message).</p>
+                <p>Workers who ask questions about this guide will consume tokens from this budget (1000 tokens per message). Video reviews and AI image reviews, if turned on, also use this budget.</p>
                 <p className="mt-1">Set a budget to control how many questions workers can ask. Increasing budget will deduct tokens from your main balance.</p>
                 <p className="mt-1 text-xs text-gray-500">Decreasing budget will reduce remaining tokens accordingly.</p>
                 <button onClick={() => setShowBudgetHelp(false)} className="mt-2 text-xs text-primary-600">Close</button>
@@ -240,6 +255,17 @@ export default function EditGuideForm({
         <p className="text-xs text-gray-500 mt-1">
           Workers consume 1000 tokens per chat message. If you increase the budget, tokens will be deducted from your main account.
         </p>
+      </div>
+
+      {/* Submission review */}
+      <div className="border-t border-gray-200 pt-4">
+        <p className="text-sm font-medium text-gray-700 mb-2">📤 How the AI reviews submissions</p>
+        <SubmissionReviewSettings
+          videoMode={videoReviewMode}
+          onVideoModeChange={setVideoReviewMode}
+          imageMode={imageReviewMode}
+          onImageModeChange={setImageReviewMode}
+        />
       </div>
 
       {/* Privacy Toggle */}

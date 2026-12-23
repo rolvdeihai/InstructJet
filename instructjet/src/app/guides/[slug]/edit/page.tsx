@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { getUserFromSession } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import { normalizeImageMode, normalizeVideoMode } from '@/lib/review-pricing';
 import EditGuideForm from '@/components/EditGuideForm';
 import Navbar from '@/components/Navbar';
 
@@ -18,7 +19,7 @@ export default async function EditGuidePage({ params }: EditGuidePageProps) {
 
   const { data: guide, error } = await supabaseAdmin
     .from('guides')
-    .select('id, title, content, total_token_budget, token_budget_remaining, user_id, is_public, password_hash, team_profile')
+    .select('id, title, content, total_token_budget, token_budget_remaining, user_id, is_public, password_hash, team_profile, video_review_mode, image_review_mode')
     .eq('slug', slug)
     .single();
 
@@ -43,6 +44,8 @@ export default async function EditGuidePage({ params }: EditGuidePageProps) {
         initialIsPublic={guide.is_public ?? true}
         initialHasPassword={!!guide.password_hash}
         teamProfile={guide.team_profile}
+        initialVideoReviewMode={normalizeVideoMode(guide.video_review_mode)}
+        initialImageReviewMode={normalizeImageMode(guide.image_review_mode)}
       />
     </main>
   );

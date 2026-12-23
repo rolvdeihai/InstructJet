@@ -6,6 +6,44 @@ import Image from 'next/image';
 import { useAuth } from '@/contexts/AuthContext';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import FlowSimulation from '@/components/landing/FlowSimulation';
+import LeaderQuiz from '@/components/landing/LeaderQuiz';
+import CostAnchor from '@/components/landing/CostAnchor';
+import ExploreEarnSimulation from '@/components/landing/ExploreEarnSimulation';
+import { ChallengeTimeLeft, CountdownBlocks, openChallengePopup } from '@/components/landing/ChallengeCountdown';
+
+const GALLUP_SOURCE = 'https://ground.news/article/in-the-rapidly-shifting-world-of-work-many-employees-are-unclear-whats-expected-of-them';
+
+const PAINS = [
+  {
+    icon: '🧠',
+    pain: 'Your instructions live in your head',
+    painBody: 'Every task works only when you explain it yourself. New hires shadow you for weeks, and quality depends on who is on shift.',
+    fix: 'Describe the task once; the AI writes a step-by-step SOP with a flowchart and asks what you forgot.',
+    outcome: 'New hires do it right from day one',
+  },
+  {
+    icon: '🔁',
+    pain: 'The same questions, all day',
+    painBody: '“Where is…?” “What if…?” Each one is small, but together they eat your focus and your evenings.',
+    fix: 'Your team asks the guide instead. The AI answers from your SOP, around the clock, without needing you.',
+    outcome: 'Your time back, without leaving people stuck',
+  },
+  {
+    icon: '🕳️',
+    pain: 'Mistakes show up at the very end',
+    painBody: 'You only see the result when it is too late to fix cheaply, so you end up redoing the work yourself.',
+    fix: 'Workers submit photos, documents or a video; the AI scores it against the SOP and points to the exact step that went wrong.',
+    outcome: 'Problems caught early, consistent quality',
+  },
+  {
+    icon: '🔇',
+    pain: 'Nobody tells you what is unclear',
+    painBody: 'People guess rather than admit they are confused. The same mistake repeats, and no one knows which step causes it.',
+    fix: 'Questions and submissions become team insights, and the AI proposes SOP edits you approve with one click.',
+    outcome: 'Instructions that get clearer every week',
+  },
+];
 
 export default function Home() {
   const { user, loading: authLoading } = useAuth();
@@ -53,16 +91,20 @@ export default function Home() {
         </div>
         <div className="max-w-5xl mx-auto text-center relative z-10">
           <div className={`transition-all duration-1000 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}>
-            <span className="inline-block bg-white/20 backdrop-blur-sm text-white px-4 py-1 rounded-full text-sm font-semibold tracking-wide mb-6">
-              ⚡ AI-Powered Guide Creation
-            </span>
+            <button
+              type="button"
+              onClick={openChallengePopup}
+              className="inline-flex items-center gap-2 bg-amber-300 text-gray-900 px-4 py-1.5 rounded-full text-sm font-semibold tracking-wide mb-6 hover:bg-amber-200 transition"
+            >
+              🏆 This week&apos;s Guide Creator Challenge closes in <ChallengeTimeLeft className="font-bold" /> →
+            </button>
             <h1 className="text-5xl sm:text-6xl md:text-7xl font-extrabold leading-tight text-white mb-6">
               Stop guessing.
               <span className="block text-amber-200">Start guiding.</span>
             </h1>
             <p className="text-xl sm:text-2xl text-blue-100 max-w-3xl mx-auto mb-8">
-              Turn vague instructions into clear, step‑by‑step guides with AI. 
-              Eliminate rework, improve team alignment, and get work done faster.
+              Turn what&apos;s in your head into clear SOPs your team can follow, check their work with AI,
+              and see exactly where instructions break, so every week they get clearer.
             </p>
             <div className="flex flex-wrap justify-center gap-4">
               <Link
@@ -72,10 +114,16 @@ export default function Home() {
                 🚀 Start Free Trial
               </Link>
               <Link
-                href="#pain-points"
+                href="#how-it-works"
                 className="bg-white/20 backdrop-blur-sm text-white px-8 py-3 rounded-full font-bold text-lg hover:bg-white/30 transition"
               >
                 See How It Works
+              </Link>
+              <Link
+                href="#leader-challenge"
+                className="border-2 border-white/60 text-white px-8 py-3 rounded-full font-bold text-lg hover:bg-white/10 transition"
+              >
+                🧭 Test your leadership
               </Link>
             </div>
             <p className="mt-6 text-sm text-blue-200 opacity-80">
@@ -95,76 +143,90 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ─── PAIN POINTS ────────────────────────────────────────────── */}
+      {/* ─── PAIN → FIX → OUTCOME ───────────────────────────────────── */}
       <section id="pain-points" className="py-20 px-6 bg-white">
         <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16">
+          <div className="text-center mb-12">
             <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">The Problem</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mt-2 mb-4">
-              Why instructions always fail
+              Your team isn&apos;t the problem. Your instructions are.
             </h2>
-            <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-              Miscommunication between managers and workers costs time, money, and morale.
+            <p className="text-xl text-gray-600 max-w-3xl mx-auto">
+              Only <strong className="text-gray-900">46% of employees</strong> strongly agree they know what is expected of them at work.{' '}
+              <a href={GALLUP_SOURCE} target="_blank" rel="noopener noreferrer" className="text-sm text-gray-400 underline hover:text-gray-600">
+                Gallup, Nov 2021
+              </a>
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-red-50 rounded-2xl p-8 border border-red-100 hover:shadow-lg transition transform hover:-translate-y-1">
-              <div className="text-4xl mb-4">😵</div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">Vague Instructions</h3>
-              <p className="text-gray-600">“Make it better” – but what does ‘better’ mean? Workers spend hours guessing.</p>
-              <div className="mt-4 text-sm text-red-600 font-semibold">↓ 40% productivity loss</div>
-            </div>
-            <div className="bg-amber-50 rounded-2xl p-8 border border-amber-100 hover:shadow-lg transition transform hover:-translate-y-1">
-              <div className="text-4xl mb-4">🔄</div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">Endless Rework</h3>
-              <p className="text-gray-600">Mismatched expectations lead to multiple revisions, killing momentum.</p>
-              <div className="mt-4 text-sm text-amber-600 font-semibold">3x more time than needed</div>
-            </div>
-            <div className="bg-blue-50 rounded-2xl p-8 border border-blue-100 hover:shadow-lg transition transform hover:-translate-y-1">
-              <div className="text-4xl mb-4">🤷</div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">No Feedback Loop</h3>
-              <p className="text-gray-600">Managers don’t see progress until it's too late – and workers feel left in the dark.</p>
-              <div className="mt-4 text-sm text-blue-600 font-semibold">47% of projects miss deadlines</div>
-            </div>
+          <div className="space-y-4">
+            {PAINS.map((p) => (
+              <div key={p.pain} className="grid overflow-hidden rounded-2xl border border-gray-200 md:grid-cols-3">
+                <div className="bg-red-50/70 p-6">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-red-500">Today</p>
+                  <h3 className="mt-1 text-lg font-bold text-gray-900">{p.icon} {p.pain}</h3>
+                  <p className="mt-2 text-sm text-gray-600">{p.painBody}</p>
+                </div>
+                <div className="bg-white p-6">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-primary-600">How InstructJet fixes it</p>
+                  <p className="mt-2 text-gray-700">{p.fix}</p>
+                </div>
+                <div className="flex items-center bg-green-50/70 p-6">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-green-600">What you get</p>
+                    <p className="mt-1 text-lg font-bold text-gray-900">✓ {p.outcome}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* ─── SOLUTION ────────────────────────────────────────────────── */}
-      <section className="py-20 px-6 bg-gray-50">
+      {/* ─── HOW IT WORKS: THE LOOP (animated) ───────────────────────── */}
+      <section id="how-it-works" className="py-20 px-6 bg-gray-50">
         <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16">
-            <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">The Solution</span>
+          <div className="text-center mb-10">
+            <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">How it works</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mt-2 mb-4">
-              How InstructJet bridges the gap
+              One loop that makes communication better every week
             </h2>
-            <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-              From confusion to clarity – in three simple steps.
+            <p className="text-xl text-gray-600 max-w-3xl mx-auto">
+              Create the SOP, share it, check the work, learn where people get stuck, and improve it. Watch one guide go through the loop.
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-white rounded-2xl shadow-md p-8 text-center hover:shadow-xl transition transform hover:-translate-y-2">
-              <div className="w-16 h-16 bg-primary-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <span className="text-2xl">📝</span>
-              </div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">1. Describe Your Task</h3>
-              <p className="text-gray-600">Just tell the AI what you need – it asks clarifying questions to get the full picture.</p>
-            </div>
-            <div className="bg-white rounded-2xl shadow-md p-8 text-center hover:shadow-xl transition transform hover:-translate-y-2">
-              <div className="w-16 h-16 bg-primary-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <span className="text-2xl">🤖</span>
-              </div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">2. AI Generates a Guide</h3>
-              <p className="text-gray-600">Instant, structured, step‑by‑step guide with sections, tips, and even flowcharts.</p>
-            </div>
-            <div className="bg-white rounded-2xl shadow-md p-8 text-center hover:shadow-xl transition transform hover:-translate-y-2">
-              <div className="w-16 h-16 bg-primary-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <span className="text-2xl">✅</span>
-              </div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">3. Share & Verify</h3>
-              <p className="text-gray-600">Workers follow the guide, submit evidence, and get AI‑powered feedback instantly.</p>
-            </div>
+          <FlowSimulation />
+        </div>
+      </section>
+
+      {/* ─── LEADER CHALLENGE (quiz) ─────────────────────────────────── */}
+      <section id="leader-challenge" className="py-20 px-6 bg-gradient-to-b from-white to-primary-50/40">
+        <div className="max-w-3xl mx-auto">
+          <div className="text-center mb-10">
+            <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">Leadership challenge</span>
+            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mt-2 mb-4">
+              How clear are your instructions, really?
+            </h2>
+            <p className="text-xl text-gray-600">
+              Most leaders think their instructions are clear. Their team often disagrees. Find out where you stand.
+            </p>
           </div>
+          <LeaderQuiz />
+        </div>
+      </section>
+
+      {/* ─── COST ANCHOR ─────────────────────────────────────────────── */}
+      <section id="cost" className="py-20 px-6 bg-white">
+        <div className="max-w-6xl mx-auto">
+          <div className="text-center mb-12">
+            <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">What clarity costs</span>
+            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mt-2 mb-4">
+              Unclear instructions are the most expensive option
+            </h2>
+            <p className="text-xl text-gray-600 max-w-2xl mx-auto">
+              Move the sliders to see what re-explaining costs you today.
+            </p>
+          </div>
+          <CostAnchor />
         </div>
       </section>
 
@@ -303,36 +365,108 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ─── EXPLORE & EARN ────────────────────────────────────────── */}
-      <section className="py-20 px-6 bg-white">
+      {/* ─── WEEKLY CHALLENGE (urgency) ──────────────────────────────── */}
+      <section id="challenge" className="py-20 px-6 bg-gradient-to-r from-amber-500 to-orange-600">
+        <div className="max-w-6xl mx-auto grid gap-10 md:grid-cols-2 md:items-center">
+          <div className="text-white">
+            <span className="inline-block rounded-full bg-white/20 px-3 py-1 text-sm font-semibold">🏆 Guide Creator Challenge</span>
+            <h2 className="mt-4 text-3xl sm:text-4xl font-bold">Turn one messy task into a clear guide this week, and get rewarded.</h2>
+            <p className="mt-4 text-lg text-white/90">
+              Pick the task your team gets wrong most often and make it simple to follow. Finish the steps and you get a
+              certificate, bonus tokens and a random bonus prize: an e-book, a webinar seat, extra tokens or a voucher.
+            </p>
+            <ol className="mt-4 grid gap-1 text-sm text-white/90 sm:grid-cols-2">
+              <li>1. Deposit $5 (fully withdrawable)</li>
+              <li>2. Create a guide with the AI</li>
+              <li>3. List it for sale</li>
+              <li>4. Submit it before Sunday</li>
+            </ol>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={openChallengePopup}
+                className="rounded-full bg-white px-7 py-3 font-bold text-orange-700 shadow-lg transition hover:scale-105"
+              >
+                Join this week&apos;s challenge →
+              </button>
+              <Link href="/create" className="rounded-full border-2 border-white/70 px-7 py-3 font-bold text-white hover:bg-white/10">
+                Start a guide
+              </Link>
+            </div>
+          </div>
+          <div className="flex flex-col items-start gap-3 md:items-end">
+            <p className="text-sm font-semibold uppercase tracking-wider text-white/80">This week closes in</p>
+            <CountdownBlocks />
+            <p className="text-sm text-white/80">This week&apos;s round closes Sunday night. One entry per week.</p>
+          </div>
+        </div>
+      </section>
+
+      {/* ─── BUSINESS SUPPORT PROGRAM ────────────────────────────────── */}
+      <section className="py-20 px-6 bg-slate-950 text-white">
+        <div className="max-w-6xl mx-auto grid gap-10 lg:grid-cols-2 lg:items-center">
+          <div>
+            <span className="text-amber-300 font-semibold text-sm uppercase tracking-wider">Business Support Program</span>
+            <h2 className="mt-2 text-3xl sm:text-4xl font-bold">Want people behind you, not just software?</h2>
+            <p className="mt-4 text-lg text-slate-300">
+              For small business owners who are tired of doing everything alone. We find helpers, send you events, help you reach investors,
+              and turn your messy procedures into clear SOPs, together with you.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center gap-4">
+              <Link href="/business-program" className="rounded-full bg-amber-300 px-7 py-3 font-bold text-slate-950 hover:bg-amber-200">
+                See the program →
+              </Link>
+              <span className="text-sm text-slate-400">$10/week · includes InstructJet Premium</span>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              { icon: '🙋', title: 'Helpers found for you', body: 'Volunteers, interns or trained job seekers. You choose who joins.' },
+              { icon: '📅', title: 'Events every week', body: 'Networking, investor meetups and bazaars matched to your business.' },
+              { icon: '💸', title: 'Investment help', body: 'Pitch feedback, investor events, grants and crowdfunding.' },
+              { icon: '📣', title: 'Mutual promotion', body: 'Members promote each other to their own customers.' },
+              { icon: '🌐', title: 'A basic website', body: 'Get found online without a design bill.' },
+              { icon: '🤝', title: '1:1 help & clearer SOPs', body: 'Work through your real problems, with Claude Cowork included.' },
+            ].map((f) => (
+              <div key={f.title} className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
+                <p className="font-semibold">{f.icon} {f.title}</p>
+                <p className="mt-1 text-sm text-slate-400">{f.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ─── EXPLORE & EARN (animated) ────────────────────────────────── */}
+      <section id="explore-earn" className="py-20 px-6 bg-white">
         <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16">
-            <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">New</span>
+          <div className="text-center mb-12">
+            <span className="text-primary-600 font-semibold text-sm uppercase tracking-wider">Community</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mt-2 mb-4">
-              Explore, Share & Earn
+              Learn from other teams&apos; SOPs, and earn from yours
             </h2>
-            <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-              Discover guides from the community, share your expertise, and even monetize your knowledge.
+            <p className="text-xl text-gray-600 max-w-3xl mx-auto">
+              Explore free guides and tutorials written by other business owners. Already have an SOP that works?
+              List it for sale and let it earn for you.
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl p-8 border border-blue-100 hover:shadow-xl transition transform hover:-translate-y-1">
-              <div className="text-4xl mb-4">🔍</div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">Explore Public Guides</h3>
-              <p className="text-gray-600">
-                Browse a growing library of community‑created guides. Learn from others, get inspiration, and see how experts break down complex tasks.
-              </p>
-              <Link href="/explore" className="mt-4 inline-block text-primary-600 font-semibold hover:underline">
+          <ExploreEarnSimulation />
+          <div className="mt-12 grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-50 p-6">
+              <div>
+                <p className="text-lg font-bold text-gray-900">🔍 Explore public guides</p>
+                <p className="text-sm text-gray-600">Free to read, no account needed.</p>
+              </div>
+              <Link href="/explore" className="shrink-0 rounded-full bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-black">
                 Explore now →
               </Link>
             </div>
-            <div className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-2xl p-8 border border-amber-100 hover:shadow-xl transition transform hover:-translate-y-1">
-              <div className="text-4xl mb-4">💰</div>
-              <h3 className="text-xl font-bold text-gray-800 mb-2">Sell Your Guides</h3>
-              <p className="text-gray-600">
-                Turn your expertise into income. Create private guides, set a price, and list them for sale. Buyers contact you directly – we handle the visibility.
-              </p>
-              <Link href="/sell" className="mt-4 inline-block text-primary-600 font-semibold hover:underline">
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50 p-6">
+              <div>
+                <p className="text-lg font-bold text-gray-900">💰 Sell your SOPs</p>
+                <p className="text-sm text-gray-600">5,000 tokens per 7-day listing. You set the price.</p>
+              </div>
+              <Link href="/sell" className="shrink-0 rounded-full bg-primary-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary-700">
                 Start selling →
               </Link>
             </div>
@@ -381,6 +515,9 @@ export default function Home() {
             Start Free Trial
           </Link>
           <p className="mt-4 text-sm opacity-75">No credit card required · Free forever tier</p>
+          <button type="button" onClick={openChallengePopup} className="mt-6 text-sm font-semibold text-amber-200 underline-offset-4 hover:underline">
+            🏆 Join this week&apos;s Guide Creator Challenge before it closes: <ChallengeTimeLeft /> left
+          </button>
         </div>
       </section>
 

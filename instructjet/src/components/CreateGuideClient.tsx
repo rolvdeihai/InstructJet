@@ -13,6 +13,8 @@ import TeamProfileQuestionnaire from './TeamProfileQuestionnaire';
 import { TeamProfile, summarizeTeamProfile } from '@/lib/team-profile';
 import { ReminderDraft, ReminderDraftFields, EMPTY_REMINDER_DRAFT, saveReminderDraft } from './GuideReminders';
 import { OwnerQuestion, QuizQuestionsEditor, cleanQuestions, QUIZ_GENERATE_COST, QUIZ_GRADE_COST } from './GuideQuiz';
+import SubmissionReviewSettings from './SubmissionReviewSettings';
+import { ImageReviewMode, VideoReviewMode } from '@/lib/review-pricing';
 
 // ─── Tutorial Component ──────────────────────────────────────────────────────
 const GuideTutorial = ({ compact = false }: { compact?: boolean }) => (
@@ -145,7 +147,7 @@ const GuideControls = memo(function GuideControls({
             {showBudgetHelp && (
               <div className="absolute z-10 w-72 p-3 mt-2 bg-white border border-gray-200 rounded-lg shadow-lg text-sm text-gray-600 -left-20">
                 <h4 className="font-semibold text-gray-800 mb-1">What is token budget?</h4>
-                <p>Workers who ask questions about this guide will consume tokens from this budget (1000 tokens per message).</p>
+                <p>Workers who ask questions about this guide will consume tokens from this budget (1000 tokens per message). Video reviews and AI image reviews, if turned on, also use this budget.</p>
                 <p className="mt-1">Set a budget to control how many questions workers can ask. You can top it up later by editing the guide.</p>
                 <p className="mt-1 text-xs text-gray-500">Recommended: 5000–20000 tokens for active guides.</p>
                 <button onClick={() => setShowBudgetHelp(false)} className="mt-2 text-xs text-primary-600">Close</button>
@@ -241,6 +243,10 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
   // Token budget
   const [tokenBudget, setTokenBudget] = useState<number>(5000);
   const [showBudgetHelp, setShowBudgetHelp] = useState(false);
+
+  // ─── Submission review (video links, image vision) ──────────────────────
+  const [videoReviewMode, setVideoReviewMode] = useState<VideoReviewMode>('off');
+  const [imageReviewMode, setImageReviewMode] = useState<ImageReviewMode>('ocr');
 
   // ─── Privacy State ──────────────────────────────────────────────────────
   const [isPublic, setIsPublic] = useState<boolean>(true);
@@ -457,6 +463,8 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
           password_hash: passwordHash,
           language,
           team_profile: teamProfile,
+          video_review_mode: videoReviewMode,
+          image_review_mode: imageReviewMode,
           reminders_enabled: reminders.enabled && reminders.workers.length > 0,
           reminder_message: reminders.message.trim() || null,
         })
@@ -486,7 +494,7 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
     } finally {
       setSaving(false);
     }
-  }, [guideContent, title, isPublic, privatePassword, userPlan, fetchWithCreds, tokenBudget, userId, teamProfile, reminders, validateGuide, quizQuestions, includeQuiz]);
+  }, [guideContent, title, isPublic, privatePassword, userPlan, fetchWithCreds, tokenBudget, userId, teamProfile, reminders, validateGuide, quizQuestions, includeQuiz, videoReviewMode, imageReviewMode]);
 
   const openQuestionnaire = useCallback(() => setShowQuestionnaire(true), []);
   const toggleReminders = useCallback(() => {
@@ -516,6 +524,11 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
         onAttachFile={chat.triggerFilePicker}
         uploading={chat.uploading}
         hasGuide={chat.hasGuide}
+        contextStatus={chat.contextStatus}
+        contextPrompt={chat.contextPrompt}
+        onUnlockContext={chat.unlockContext}
+        onFreshConversation={chat.freshConversation}
+        onDismissContextPrompt={chat.dismissContextPrompt}
       />
       {chat.generatingSections && chat.guideSections.length > 0 && (
         <div className="border-t border-gray-200 p-2 text-sm text-gray-500 text-center">
@@ -571,6 +584,19 @@ export default function CreateGuideClient({ userId }: { userId: string }) {
               )}
             </div>
           )}
+
+          <div className="mt-6 pt-4 border-t border-gray-100">
+            <h3 className="text-base font-semibold text-gray-900">📤 How the AI reviews submissions</h3>
+            <p className="text-sm text-gray-600 mt-1 mb-3">
+              Documents are always read for free. Choose whether workers can send videos, and how closely the AI looks at images.
+            </p>
+            <SubmissionReviewSettings
+              videoMode={videoReviewMode}
+              onVideoModeChange={setVideoReviewMode}
+              imageMode={imageReviewMode}
+              onImageModeChange={setImageReviewMode}
+            />
+          </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3 mt-6 pt-4 border-t border-gray-100">
             {includeQuiz && !quizReady && !quizGenerating && (

@@ -8,6 +8,9 @@ import { jsonrepair } from 'jsonrepair';
 import { getCurrentUser } from '@/lib/session';
 import { recordTeamSignal } from '@/lib/team-insights';
 import { markRemindersCompleted } from '@/lib/reminders';
+import { canChargeGuide, chargeGuide } from '@/lib/guide-billing';
+import { geminiConfigured, generateGeminiJson, GeminiPart, normalizeReview, reviewSystemPrompt } from '@/lib/gemini';
+import { IMAGE_VISION_MODELS, imageVisionCost, ImageReviewMode, normalizeImageMode } from '@/lib/review-pricing';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
@@ -183,14 +186,44 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No valid files to analyze' }, { status: 400 });
     }
 
+    // ─── Guide context (also decides how images are reviewed) ──────────
+    let guideTitle = 'Task Guide';
+    let guideContent = '';
+    let hasGuide = false;
+    let imageMode: ImageReviewMode = 'ocr';
+    if (guideId) {
+      const { data: guide, error: guideError } = await supabaseAdmin
+        .from('guides')
+        .select('title, content, image_review_mode')
+        .eq('id', guideId)
+        .single();
+      if (!guideError && guide) {
+        guideTitle = guide.title;
+        guideContent = guide.content;
+        hasGuide = true;
+        imageMode = normalizeImageMode(guide.image_review_mode);
+      }
+    }
+    const useVision = imageMode === 'vision' && geminiConfigured();
+
     // ─── Download and extract text from each file ─────────────────────
+    // In vision mode images are kept as pixels for Gemini instead of OCR'd.
     const extractedTexts: string[] = [];
     const fileNamesForContext: string[] = [];
+    const visionImages: { index: number; name: string; mimeType: string; buffer: Buffer }[] = [];
 
     for (let i = 0; i < count; i++) {
       const url = finalUrls[i];
       const type = finalTypes[i] || 'other';
       const name = finalNames[i] || `file_${i+1}`;
+
+      // Uploaded video files can't be read as text; videos are reviewed
+      // through /api/analyze-video (Google Drive links) instead.
+      if (type === 'video' || type.startsWith('video/')) {
+        extractedTexts.push('[Video file: its content could not be reviewed automatically. The reviewer should watch it.]');
+        fileNamesForContext.push(name);
+        continue;
+      }
 
       try {
         console.log(`[analyze-media] Processing file ${i+1}/${count}: ${name}`);
@@ -204,7 +237,10 @@ export async function POST(req: NextRequest) {
 
         let text = '';
         const isImage = type === 'image' || type.startsWith('image/');
-        if (isImage) {
+        if (isImage && useVision && buffer.length <= MAX_VISION_IMAGE_BYTES) {
+          visionImages.push({ index: i, name, mimeType: imageMimeType(response.headers.get('content-type'), name), buffer });
+          text = `[Image ${visionImages.length}, reviewed visually]`;
+        } else if (isImage) {
           ocr ??= await createOcrRunner();
           text = await ocr.recognize(buffer);
         } else {
@@ -227,25 +263,51 @@ export async function POST(req: NextRequest) {
       combinedText += `\n\n### File ${i+1}: ${fileNamesForContext[i]}\n${extractedTexts[i]}`;
     }
 
-    // ─── Fetch guide context ──────────────────────────────────────────
-    let guideTitle = 'Task Guide';
-    let guideContent = '';
-    let hasGuide = false;
-    if (guideId) {
-      const { data: guide, error: guideError } = await supabaseAdmin
-        .from('guides')
-        .select('title, content')
-        .eq('id', guideId)
-        .single();
-      if (!guideError && guide) {
-        guideTitle = guide.title;
-        guideContent = guide.content;
-        hasGuide = true;
+    // ─── AI evaluation ────────────────────────────────────────────────
+    // Vision mode: Gemini looks at the images (charged to the guide). If the
+    // budget is too low or Gemini fails, the images fall back to free OCR.
+    let evaluation: { score: number; comment: string } | null = null;
+    if (visionImages.length > 0 && guideId) {
+      const cost = imageVisionCost(visionImages.length);
+      const check = await canChargeGuide(guideId, cost);
+      if (check.ok) {
+        let visionModel = '';
+        try {
+          const vision = await evaluateImagesWithGemini(guideTitle, guideContent, hasGuide, visionImages, combinedText, userMessage);
+          if (vision) {
+            evaluation = { score: vision.score, comment: vision.comment };
+            visionModel = vision.model;
+          }
+        } catch (err) {
+          console.error('[analyze-media] Gemini vision failed, falling back to OCR:', err);
+        }
+        if (evaluation) {
+          const charge = await chargeGuide(guideId, cost, 'image_vision_review', {
+            images: visionImages.length,
+            model: visionModel,
+            fallback: visionModel !== IMAGE_VISION_MODELS[0].model,
+            consultation: !isMulti && !updateDB,
+          });
+          if (!charge.success) console.error('[analyze-media] Vision charge failed:', charge.error);
+        }
+      } else {
+        console.warn('[analyze-media] Vision skipped:', check.error);
+      }
+
+      if (!evaluation) {
+        // Fallback: OCR the images we skipped, then evaluate as text.
+        ocr ??= await createOcrRunner();
+        for (const img of visionImages) {
+          extractedTexts[img.index] = await ocr.recognize(img.buffer);
+        }
+        combinedText = '';
+        for (let i = 0; i < extractedTexts.length; i++) {
+          combinedText += `\n\n### File ${i+1}: ${fileNamesForContext[i]}\n${extractedTexts[i]}`;
+        }
       }
     }
 
-    // ─── AI evaluation (always DeepSeek) ──────────────────────────────
-    const evaluation = await evaluateSubmissionWithDeepSeek(
+    evaluation ??= await evaluateSubmissionWithDeepSeek(
       guideTitle,
       guideContent,
       combinedText,
@@ -535,6 +597,54 @@ async function extractTextFromBuffer(buffer: Buffer, mimeType: string, fileIdent
     console.error('[extractText] Unexpected error:', error);
     return `[Error extracting text: ${error.message || 'unknown'}]`;
   }
+}
+
+// ─── AI Evaluation of images using Gemini vision ───────────────────────────
+const MAX_VISION_IMAGE_BYTES = 15 * 1024 * 1024;
+
+function imageMimeType(contentType: string | null, name: string): string {
+  if (contentType?.startsWith('image/')) return contentType.split(';')[0];
+  const ext = name.split('.').pop()?.toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'heic') return 'image/heic';
+  return 'image/jpeg';
+}
+
+async function evaluateImagesWithGemini(
+  title: string,
+  instructions: string,
+  hasGuide: boolean,
+  images: { name: string; mimeType: string; buffer: Buffer }[],
+  otherFilesText: string,
+  userQuestion: string
+): Promise<{ score: number; comment: string; model: string } | null> {
+  const parts: GeminiPart[] = [];
+  images.forEach((img, i) => {
+    parts.push({ text: `Image ${i + 1}: ${img.name}` });
+    parts.push({ inlineData: { mimeType: img.mimeType, data: img.buffer.toString('base64') } });
+  });
+  let prompt = hasGuide && instructions
+    ? `Task Title: ${title}\nTask Instructions:\n${instructions}\n\nThe images above are the worker's submission. Evaluate them against the instructions.`
+    : 'Review the images above.';
+  prompt += `\n\nAll submitted files (text extracted from non-image files):${otherFilesText}`;
+  if (userQuestion) prompt += `\n\nUser's question: ${userQuestion}`;
+  parts.push({ text: prompt });
+
+  // Bounded so a busy Gemini still leaves time for the free OCR fallback.
+  const { data, usage, model, attempts } = await generateGeminiJson({
+    models: IMAGE_VISION_MODELS,
+    systemInstruction: reviewSystemPrompt('images', hasGuide),
+    parts,
+    mediaResolution: 'MEDIA_RESOLUTION_HIGH',
+    maxOutputTokens: 5000,
+    timeoutMs: 90_000,
+    deadline: Date.now() + 150_000,
+  });
+  console.log('[analyze-media] Gemini vision:', { model, attempts, usage });
+  const review = normalizeReview(data);
+  return review ? { ...review, model } : null;
 }
 
 // ─── AI Evaluation using DeepSeek ──────────────────────────────────────────
